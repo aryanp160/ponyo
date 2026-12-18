@@ -172,9 +172,9 @@ class MainWindow(QMainWindow):
         section.addWidget(self.open_folder_button)
         outer.addLayout(section)
 
-        self.table = QTableWidget(0, 5)
+        self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Method", "Type", "Output size", "Saved vs original", "Result"]
+            ["Method", "Type", "Output size", "Saved vs original", "Encode time", "Result"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -184,7 +184,8 @@ class MainWindow(QMainWindow):
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.table.itemDoubleClicked.connect(self._open_selected_file)
         outer.addWidget(self.table, 1)
 
@@ -284,6 +285,7 @@ class MainWindow(QMainWindow):
                 result.kind,
                 human_size(result.output_bytes) if result.status == "ok" else "—",
                 saved,
+                f"{result.elapsed_seconds:.2f} s" if result.status == "ok" else "—",
                 Path(result.output_path).name if result.output_path else result.detail,
             ]
             for column, value in enumerate(values):
