@@ -76,3 +76,22 @@ def test_corrupt_magic(tmp_path: Path):
     packed.write_bytes(data)
     with pytest.raises(Exception):
         inspect_file(packed)
+
+
+def test_palette_transparency_roundtrip(tmp_path: Path):
+    palette = Image.new("P", (5, 4))
+    colors = [0, 0, 0, 255, 0, 0] + [0, 0, 0] * 254
+    palette.putpalette(colors)
+    palette.putdata([0, 1, 0, 1, 0] * 4)
+    palette.info["transparency"] = 0
+    source = tmp_path / "transparent_palette.png"
+    packed = tmp_path / "transparent_palette.ponyo"
+    decoded = tmp_path / "transparent_palette_decoded.png"
+    palette.save(source)
+
+    with Image.open(source) as original:
+        expected = np.asarray(original.convert("RGBA"))
+    encode_image(source, packed)
+    decode_image(packed, decoded)
+    with Image.open(decoded) as restored:
+        assert np.array_equal(np.asarray(restored), expected)
