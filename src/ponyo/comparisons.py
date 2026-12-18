@@ -1,7 +1,10 @@
-"""Run Ponyo and conventional image encoders against the same source pixels."""
+"""Run Ponyo and conventional image encoders against the same source image."""
 from __future__ import annotations
 
 import csv
+import shutil
+import subprocess
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable
@@ -20,6 +23,7 @@ class CompressionResult:
     output_path: str
     output_bytes: int
     reduction_percent: float
+    elapsed_seconds: float = 0.0
     status: str = "ok"
     detail: str = ""
 
@@ -36,6 +40,7 @@ def _save_result(
     kind: str,
     destination: Path,
     original_bytes: int,
+    elapsed_seconds: float,
     detail: str = "",
 ) -> None:
     size = destination.stat().st_size
@@ -46,9 +51,37 @@ def _save_result(
             output_path=str(destination),
             output_bytes=size,
             reduction_percent=_percent_reduction(original_bytes, size),
+            elapsed_seconds=elapsed_seconds,
             detail=detail,
         )
     )
+
+
+def _run_cjxl(
+    executable: str,
+    source: Path,
+    target: Path,
+    distance: float,
+) -> None:
+    command = [
+        executable,
+        f"--distance={distance}",
+        "--effort=7",
+        str(source),
+        str(target),
+    ]
+    completed = subprocess.run(
+        command,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=1800,
+    )
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "cjxl failed").strip()
+        raise RuntimeError(detail[-1500:])
+    if not target.is_file() or target.stat().st_size == 0:
+        raise RuntimeError("cjxl did not create a valid output file")
 
 
 def compress_and_compare(
@@ -97,29 +130,38 @@ def compress_and_compare(
         ("Ponyo", "Lossless", ".ponyo"),
         ("PNG optimized", "Lossless", ".png"),
         ("WebP lossless", "Lossless", ".webp"),
-        ("WebP quality 85", "Lossy", ".webp"),
-        ("JPEG quality 85", "Lossy", ".jpg"),
+        ("JPEG XL lossless", "Lossless", ".jxl"),
         ("TIFF LZW", "Lossless", ".tiff"),
+        ("WebP quality 85", "Lossy", ".webp"),
+        ("JPEG XL distance 1.0", "Lossy", ".jxl"),
+        ("JPEG quality 85", "Lossy", ".jpg"),
     ]
+    cjxl = shutil.which("cjxl")
+
     for method, kind, extension in tasks:
         if progress:
             progress(f"Running {method}…")
-        safe_name = method.lower().replace(" ", "_").replace(".", "")
+        safe_name = method.lower().replace(" ", "_").replace(".", "_")
         target = destination_dir / f"{src.stem}_{safe_name}{extension}"
+        started = time.perf_counter()
         try:
+            detail = ""
             if method == "Ponyo":
                 stats = encode_image(src, target)
-                detail = "Trained predictor embedded" if stats.get("learned_model") else "Reference predictor"
-                _save_result(rows, method, kind, target, original_bytes, detail)
+                detail = (
+                    "Trained predictor embedded"
+                    if stats.get("learned_model")
+                    else "Reference predictor"
+                )
             elif method == "PNG optimized":
                 png_source.save(target, format="PNG", optimize=True, compress_level=9)
-                _save_result(rows, method, kind, target, original_bytes, "Pixel-exact")
+                detail = "Pixel-exact"
             elif method == "WebP lossless":
                 image.save(target, format="WEBP", lossless=True, quality=100, method=6, exact=True)
-                _save_result(rows, method, kind, target, original_bytes, "Pixel-exact")
+                detail = "Pixel-exact"
             elif method == "WebP quality 85":
                 image.save(target, format="WEBP", quality=85, method=6)
-                _save_result(rows, method, kind, target, original_bytes, "Lossy; quality setting 85")
+                detail = "Lossy; quality setting 85"
             elif method == "JPEG quality 85":
                 if image.mode == "RGBA":
                     jpeg_image = Image.new("RGB", image.size, (255, 255, 255))
@@ -127,11 +169,26 @@ def compress_and_compare(
                 else:
                     jpeg_image = image.convert("RGB")
                 jpeg_image.save(target, format="JPEG", quality=85, optimize=True, progressive=True)
-                _save_result(rows, method, kind, target, original_bytes, "Lossy; transparency is composited on white")
+                detail = "Lossy; transparency is composited on white"
             elif method == "TIFF LZW":
                 image.save(target, format="TIFF", compression="tiff_lzw")
-                _save_result(rows, method, kind, target, original_bytes, "Pixel-exact")
-        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+                detail = "Pixel-exact"
+            elif method == "JPEG XL lossless":
+                if cjxl is None:
+                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                _run_cjxl(cjxl, src, target, distance=0.0)
+                detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
+            elif method == "JPEG XL distance 1.0":
+                if cjxl is None:
+                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                _run_cjxl(cjxl, src, target, distance=1.0)
+                detail = "libjxl cjxl; --distance=1.0 (lossy)"
+            elapsed = time.perf_counter() - started
+            _save_result(
+                rows, method, kind, target, original_bytes, elapsed_seconds=elapsed, detail=detail
+            )
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            elapsed = time.perf_counter() - started
             rows.append(
                 CompressionResult(
                     method=method,
@@ -139,6 +196,7 @@ def compress_and_compare(
                     output_path="",
                     output_bytes=0,
                     reduction_percent=0.0,
+                    elapsed_seconds=elapsed,
                     status="unavailable",
                     detail=str(exc),
                 )
