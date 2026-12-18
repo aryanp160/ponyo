@@ -26,7 +26,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ponyo.comparisons import CompressionResult, compress_and_compare
+from ponyo.comparisons import compress_and_compare
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 LOSSLESS_METHODS = {
@@ -91,6 +91,12 @@ def evaluate_dataset(
     output = output.expanduser().resolve()
     if not root.is_dir():
         raise FileNotFoundError(root)
+    try:
+        output.relative_to(root)
+    except ValueError:
+        pass
+    else:
+        raise ValueError("Choose an output folder outside the input dataset folder.")
     genres = discover_genres(root)
     image_rows: list[dict[str, Any]] = []
     per_genre: dict[str, list[dict[str, Any]]] = defaultdict(list)
