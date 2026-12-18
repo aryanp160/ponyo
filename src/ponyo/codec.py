@@ -17,7 +17,8 @@ from .predict import build_residuals, reconstruct
 from .transforms import inverse_pixels, transform_pixels
 
 MAGIC = b"PONY"
-VERSION = 1
+VERSION = 2
+SUPPORTED_VERSIONS = {1, 2}
 PREFIX = struct.Struct(">4sBI")
 MAX_HEADER = 1 << 20
 MAX_PIXELS = 100_000_000
@@ -112,14 +113,14 @@ def encode_image(
     }
 
 
-def _load(source: str | Path) -> tuple[dict[str, object], bytes]:
+def _load(source: str | Path) -> tuple[dict[str, object], bytes, int]:
     data = Path(source).read_bytes()
     if len(data) < PREFIX.size:
         raise FormatError("truncated file prefix")
     magic, version, header_length = PREFIX.unpack_from(data)
     if magic != MAGIC:
         raise FormatError("invalid Ponyo magic")
-    if version != VERSION:
+    if version not in SUPPORTED_VERSIONS:
         raise FormatError(f"unsupported version {version}")
     if header_length > MAX_HEADER or len(data) < PREFIX.size + header_length:
         raise FormatError("invalid header length")
@@ -129,11 +130,11 @@ def _load(source: str | Path) -> tuple[dict[str, object], bytes]:
         raise FormatError("invalid JSON header") from exc
     if not isinstance(header, dict):
         raise FormatError("header must be a JSON object")
-    return header, data[PREFIX.size + header_length :]
+    return header, data[PREFIX.size + header_length :], version
 
 
 def decode_image(source: str | Path, destination: str | Path) -> dict[str, object]:
-    header, payload = _load(source)
+    header, payload, file_version = _load(source)
     try:
         width = int(header["width"])
         height = int(header["height"])
@@ -170,10 +171,12 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         raise FormatError("stream length mismatch")
     values = _decode_varints(stream[:value_bytes], count)
     mode_bytes = stream[value_bytes:]
-    if len(mode_bytes) != count or any(value > 4 for value in mode_bytes):
+    if len(mode_bytes) != count or any(value > (4 if file_version >= 2 else 3) for value in mode_bytes):
         raise FormatError("bad predictor stream")
-    if any(value == 4 for value in mode_bytes) and model is None:
-        raise FormatError("learned predictor marker without embedded model")
+    if (any(value == 4 for value in mode_bytes)) != (model is not None):
+        raise FormatError("predictor markers and embedded model disagree")
+    if file_version == 1 and model is not None:
+        raise FormatError("legacy container cannot include a learned model")
 
     residuals = np.asarray(values, dtype=np.int64).reshape((height, width, channels))
     modes = np.frombuffer(mode_bytes, dtype=np.uint8).reshape((height, width, channels))
@@ -199,9 +202,9 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
 
 
 def inspect_file(source: str | Path) -> dict[str, object]:
-    header, payload = _load(source)
+    header, payload, file_version = _load(source)
     return {
-        "version": VERSION,
+        "version": file_version,
         "file_bytes": Path(source).stat().st_size,
         "payload_bytes": len(payload),
         "header": header,
