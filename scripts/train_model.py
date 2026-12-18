@@ -29,8 +29,9 @@ IMAGE_EXTENSIONS = {".png", ".bmp", ".webp", ".tif", ".tiff", ".jpg", ".jpeg"}
 
 def normalise(values: np.ndarray) -> np.ndarray:
     values = values.astype(np.float32)
-    values[..., 0] = (values[..., 0] - 128.0) / 127.0
-    values[..., 1:] /= 255.0
+    values[..., 0::3] = (values[..., 0::3] - 128.0) / 127.0
+    values[..., 1::3] /= 255.0
+    values[..., 2::3] /= 255.0
     return values
 
 
