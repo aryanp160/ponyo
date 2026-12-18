@@ -26,8 +26,11 @@ MAX_PIXELS = 100_000_000
 
 def _canonical(path: Path) -> tuple[NDArray[np.uint8], str]:
     with Image.open(path) as image:
-        if image.mode not in ("RGB", "RGBA"):
-            image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+        if getattr(image, "n_frames", 1) != 1:
+            raise ValueError("animated images are not supported; use a single-frame image")
+        has_alpha = "A" in image.getbands() or image.info.get("transparency") is not None
+        if image.mode not in ("RGB", "RGBA") or has_alpha != (image.mode == "RGBA"):
+            image = image.convert("RGBA" if has_alpha else "RGB")
         return np.asarray(image, dtype=np.uint8).copy(), image.mode
 
 
@@ -89,7 +92,7 @@ def encode_image(
         "mode": mode,
         "channels": channels,
         "transform": transform,
-        "predictor": "learned-causal-mlp-v1" if model is not None else "adaptive-causal-v2",
+        "predictor": "learned-causal-mlp-v2" if model is not None else "adaptive-causal-v2",
         "samples": height * width * channels,
         "value_bytes": len(raw_values),
         "raw_bytes": len(stream),
@@ -160,7 +163,7 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
     model_data = header.get("learned_model")
     try:
         model = LearnedPredictor.from_dict(model_data) if model_data is not None else None
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise FormatError("invalid embedded learned model") from exc
 
     try:
