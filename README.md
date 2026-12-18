@@ -11,7 +11,9 @@ Methods included:
 - Optimized PNG (lossless)
 - WebP Lossless (lossless)
 - TIFF LZW (lossless)
+- JPEG XL at distance 0 (lossless)
 - WebP quality 85 (lossy)
+- JPEG XL at distance 1.0 (lossy)
 - JPEG quality 85 (lossy)
 
 A positive percentage means the result is smaller than the original. A negative percentage means it is larger. Lossy formats can alter image pixels; compare the labels, not just the percentages. Ponyo supports RGB/RGBA still images. Animated formats are not supported.
@@ -59,9 +61,42 @@ The model predicts the current transformed pixel from already decoded left, uppe
 
 Recommended sources:
 
-1. **DIV2K** — 800 high-resolution training images and a separate validation set. The dataset page says it is for academic research only and that copyright remains with the original image owners. Check those conditions before any commercial use. https://data.vision.ee.ethz.ch/cvl/DIV2K/
+1. **Open Images V7** — useful for category-balanced examples of vehicles, food, animals, products and many everyday objects. Its image metadata records the individual image license and author; verify attribution and licensing per file before use.
+   https://storage.googleapis.com/openimages/web/factsfigures_v7.html
+2. **DIV2K** — 800 high-resolution training images and a separate validation set. The dataset page says it is for academic research only and that copyright remains with the original image owners. Check those conditions before any commercial use. https://data.vision.ee.ethz.ch/cvl/DIV2K/
 2. **CLIC** — image-compression challenge data. The 2027 task page describes a validation set released under the Unsplash License. Read the task page and dataset terms before reusing images. https://clic2027.compression.cc/tasks/
 3. **COCO** — useful for varied everyday scenes, but the COCO terms say the consortium does not own the images; users must comply with the underlying Flickr terms. Review each image's license/attribution before reuse. https://cocodataset.org/dataset/termsofuse.htm
+
+### Genre coverage benchmark
+
+Build a separate test folder with one subfolder per genre. Do not put these test images in the training folder.
+
+```text
+test_images/
+  transport/       # cars, bikes, buses, trains, aircraft, ships
+  portraits/       # close-ups, groups, indoor and outdoor portraits
+  scenery/         # mountains, forests, coastlines, skies, water
+  food/            # plated meals, ingredients, textures
+  architecture/    # building exteriors and interiors
+  animals/         # pets, wildlife, birds
+  products/        # packaging, electronics, household objects
+  text_screenshots/ # screenshots, diagrams, charts, text-heavy images
+  night_low_light/ # night scenes, dim interiors, high-ISO images
+  mixed_everyday/  # street scenes, events, cluttered scenes
+```
+
+Aim for at least 25–30 different images per genre (roughly 250–300 images across ten genres), with similar counts per genre. Include varied resolutions and both PNG and JPEG inputs, but preserve the original source files and record their licenses. For a quick smoke run, pass `--limit-per-genre 2`; omit that option for the full suite.
+
+Install JPEG XL and run:
+
+```bash
+brew install jpeg-xl
+python scripts/evaluate_genres.py ./test_images --output ./artifacts/genre-evaluation
+```
+
+The evaluator produces `image-results.csv`, `genre-summary.csv`, and `dataset-summary.json`, plus the encoded files. The genre summary reports mean and median size reduction, output sizes, encode time, and how often each codec produces the smallest available lossless file. Ties share a win. JPEG XL results are marked unavailable if `cjxl` cannot be found.
+
+For meaningful results, do not mix train/validation/test images. Keep the exact same originals for every codec. Report lossless and lossy methods separately: a lossy output being smaller does not mean it compressed the same pixels. Compare lossy methods at stated quality settings, and ideally evaluate visual quality separately (for example PSNR/SSIM or blinded visual review). The current report is a size/speed benchmark, not a perceptual-quality ranking.
 
 For a clean benchmark, keep training, validation, and test images separate. Prefer original PNG or other high-quality sources; already-compressed JPEGs can bias the comparison. Do not train on your final test set. Keep an attribution/license manifest for any images you use outside personal research.
 
