@@ -173,8 +173,8 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
     mode_bytes = stream[value_bytes:]
     if len(mode_bytes) != count or any(value > (4 if file_version >= 2 else 3) for value in mode_bytes):
         raise FormatError("bad predictor stream")
-    if (any(value == 4 for value in mode_bytes)) != (model is not None):
-        raise FormatError("predictor markers and embedded model disagree")
+    if any(value == 4 for value in mode_bytes) and model is None:
+        raise FormatError("learned predictor marker without embedded model")
     if file_version == 1 and model is not None:
         raise FormatError("legacy container cannot include a learned model")
 
