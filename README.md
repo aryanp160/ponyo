@@ -28,7 +28,7 @@ pip install -e '.[desktop,ml]'
 ponyo-gui
 ```
 
-You can also double-click `scripts/run_ponyo_mac.command` in Finder. The first launch creates a virtual environment and installs the desktop dependencies.
+For a Finder launcher, make the script executable once with `chmod +x scripts/run_ponyo_mac.command`, then double-click `scripts/run_ponyo_mac.command`. The first launch creates a virtual environment and installs the desktop dependencies.
 
 ### Windows / Linux
 
