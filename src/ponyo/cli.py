@@ -31,8 +31,9 @@ def verify(source:Path,against:Path)->None:
         decoded=Path(tmp)/"decoded.png"
         decode_image(source,decoded)
         with Image.open(against) as a,Image.open(decoded) as b:
-            am=a.convert("RGBA" if "A" in a.getbands() else "RGB")
-            bm=b.convert("RGBA" if "A" in b.getbands() else "RGB")
+            alpha = "A" in a.getbands() or a.info.get("transparency") is not None
+            am = a.convert("RGBA" if alpha else "RGB")
+            bm = b.convert("RGBA" if alpha else "RGB")
             aa,bb=np.asarray(am),np.asarray(bm)
             if aa.shape!=bb.shape or not np.array_equal(aa,bb):
                 raise typer.Exit(code=1)
@@ -42,7 +43,7 @@ def verify(source:Path,against:Path)->None:
 def benchmark(directory:Path,output:Path=Path("benchmark.csv"))->None:
     """Encode images recursively and write a CSV benchmark."""
     rows=[]
-    for source in sorted(p for p in directory.rglob("*") if p.suffix.lower() in {".png",".bmp",".webp",".jpg",".jpeg"}):
+    for source in sorted(p for p in directory.rglob("*") if p.suffix.lower() in {".png",".bmp",".webp",".jpg",".jpeg",".tif",".tiff"}):
         with tempfile.TemporaryDirectory() as tmp:
             target=Path(tmp)/"sample.ponyo"; start=time.perf_counter()
             stats=encode_image(source,target); elapsed=time.perf_counter()-start
