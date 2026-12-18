@@ -17,9 +17,12 @@ def test_comparison_writes_outputs_and_accurate_percentages(tmp_path: Path):
     methods = {row.method: row for row in results}
     assert set(methods) == {
         "Original", "Ponyo", "PNG optimized", "WebP lossless",
-        "WebP quality 85", "JPEG quality 85", "TIFF LZW",
+        "JPEG XL lossless", "JPEG XL distance 1.0", "WebP quality 85",
+        "JPEG quality 85", "TIFF LZW",
     }
     assert methods["Original"].reduction_percent == 0.0
+    assert methods["JPEG XL lossless"].status in {"ok", "unavailable"}
+    assert methods["JPEG XL distance 1.0"].status in {"ok", "unavailable"}
     for row in results:
         if row.status == "ok":
             assert Path(row.output_path).is_file()
