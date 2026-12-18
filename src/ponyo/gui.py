@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
 
 from .comparisons import CompressionResult, compress_and_compare
 
-SUPPORTED = "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.gif)"
+SUPPORTED = "Images (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff)"
 
 
 def human_size(value: int) -> str:
