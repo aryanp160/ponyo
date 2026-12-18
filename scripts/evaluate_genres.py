@@ -99,7 +99,7 @@ def evaluate_dataset(
         raise ValueError("Choose an output folder outside the input dataset folder.")
     genres = discover_genres(root)
     image_rows: list[dict[str, Any]] = []
-    per_genre: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    per_genre: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     winners_by_genre: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     expected_images: dict[str, int] = {}
 
@@ -110,7 +110,8 @@ def evaluate_dataset(
         print(f"\n[{genre}] evaluating {len(selected)} image(s)")
         for index, source in enumerate(selected, start=1):
             relative = source.relative_to(root / genre)
-            image_output = output / "files" / genre / relative.parent / relative.stem
+            image_key = f"{relative.stem}_{relative.suffix.lstrip('.')}"
+            image_output = output / "files" / genre / relative.parent / image_key
             print(f"  {index}/{len(selected)} {relative}")
             results = compress_and_compare(source, image_output)
             serialised: list[dict[str, Any]] = []
