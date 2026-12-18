@@ -51,7 +51,7 @@ mkdir -p ~/.ponyo
 cp artifacts/model.json ~/.ponyo/model.json
 ```
 
-Use `--device auto` to select MPS, CUDA, or CPU automatically. The script reserves image files for validation, samples causal 64x64 patches, trains a small 9-64-64-3 predictor, and exports fixed-point Q8.8 weights. The GUI and CLI automatically use `~/.ponyo/model.json` when it exists. Each encoded `.ponyo` file embeds the quantized weights, so its decoder does not need the separate training checkpoint.
+Use `--device auto` to select MPS, CUDA, or CPU automatically. The script reserves image files for validation, samples causal 64x64 patches, trains a small 9-32-3 predictor, and exports fixed-point Q8.8 weights. The GUI and CLI automatically use `~/.ponyo/model.json` when it exists. Each encoded `.ponyo` file embeds the quantized weights, so its decoder does not need the separate training checkpoint.
 
 The model predicts the current transformed pixel from already decoded left, upper, and upper-left pixels. The arithmetic is integer-only during compression and decompression. This keeps the predictor deterministic across machines. Training can improve prediction, but only measured file sizes on a separate test set can establish whether it improves compression.
 
