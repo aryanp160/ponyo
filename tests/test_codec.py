@@ -14,11 +14,9 @@ from ponyo.transforms import ycocg_r_forward, ycocg_r_inverse
 
 def zero_predictor() -> LearnedPredictor:
     return LearnedPredictor(
-        np.zeros((9, 64), dtype=np.int16),
-        np.zeros(64, dtype=np.int32),
-        np.zeros((64, 64), dtype=np.int16),
-        np.zeros(64, dtype=np.int32),
-        np.zeros((64, 3), dtype=np.int16),
+        np.zeros((9, 32), dtype=np.int16),
+        np.zeros(32, dtype=np.int32),
+        np.zeros((32, 3), dtype=np.int16),
         np.zeros(3, dtype=np.int32),
     )
 
@@ -63,7 +61,7 @@ def test_learned_model_is_embedded_and_roundtrips(tmp_path: Path):
 
     encode_image(source, packed, model_path=model_file)
     header = inspect_file(packed)["header"]
-    assert header["learned_model"]["format"] == "ponyo-causal-mlp-q8.8-v1"
+    assert header["learned_model"]["format"] == "ponyo-causal-mlp-q8.8-v2"
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), arr)
