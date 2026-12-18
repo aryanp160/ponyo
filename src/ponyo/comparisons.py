@@ -143,6 +143,8 @@ def compress_and_compare(
             progress(f"Running {method}…")
         safe_name = method.lower().replace(" ", "_").replace(".", "_")
         target = destination_dir / f"{src.stem}_{safe_name}{extension}"
+        if target.exists():
+            target.unlink()
         started = time.perf_counter()
         try:
             detail = ""
