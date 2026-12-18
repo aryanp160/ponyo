@@ -64,8 +64,8 @@ Recommended sources:
 1. **Open Images V7** — useful for category-balanced examples of vehicles, food, animals, products and many everyday objects. Its image metadata records the individual image license and author; verify attribution and licensing per file before use.
    https://storage.googleapis.com/openimages/web/factsfigures_v7.html
 2. **DIV2K** — 800 high-resolution training images and a separate validation set. The dataset page says it is for academic research only and that copyright remains with the original image owners. Check those conditions before any commercial use. https://data.vision.ee.ethz.ch/cvl/DIV2K/
-2. **CLIC** — image-compression challenge data. The 2027 task page describes a validation set released under the Unsplash License. Read the task page and dataset terms before reusing images. https://clic2027.compression.cc/tasks/
-3. **COCO** — useful for varied everyday scenes, but the COCO terms say the consortium does not own the images; users must comply with the underlying Flickr terms. Review each image's license/attribution before reuse. https://cocodataset.org/dataset/termsofuse.htm
+3. **CLIC** — image-compression challenge data. The 2027 task page describes a validation set released under the Unsplash License; it is a useful extra challenge set but is not a balanced genre dataset. Read the task page and terms before reuse. https://clic2027.compression.cc/tasks/
+4. **COCO** — useful for varied everyday scenes, but the COCO terms say the consortium does not own the images; users must comply with the underlying Flickr terms. Review each image's license/attribution before reuse. https://cocodataset.org/dataset/termsofuse.htm
 
 ### Genre coverage benchmark
 
@@ -97,8 +97,6 @@ python scripts/evaluate_genres.py ./test_images --output ./artifacts/genre-evalu
 The evaluator produces `image-results.csv`, `genre-summary.csv`, and `dataset-summary.json`, plus the encoded files. The genre summary reports mean and median size reduction, output sizes, encode time, and how often each codec produces the smallest available lossless file. Ties share a win. JPEG XL results are marked unavailable if `cjxl` cannot be found.
 
 For meaningful results, do not mix train/validation/test images. Keep the exact same originals for every codec. Report lossless and lossy methods separately: a lossy output being smaller does not mean it compressed the same pixels. Compare lossy methods at stated quality settings, and ideally evaluate visual quality separately (for example PSNR/SSIM or blinded visual review). The current report is a size/speed benchmark, not a perceptual-quality ranking.
-
-For a clean benchmark, keep training, validation, and test images separate. Prefer original PNG or other high-quality sources; already-compressed JPEGs can bias the comparison. Do not train on your final test set. Keep an attribution/license manifest for any images you use outside personal research.
 
 ## CLI
 
