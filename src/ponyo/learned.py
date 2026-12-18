@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-MODEL_VERSION = "ponyo-causal-mlp-q8.8-v1"
+MODEL_VERSION = "ponyo-causal-mlp-q8.8-v2"
 
 
 def _round_div(numerator: int, denominator: int) -> int:
@@ -34,7 +34,7 @@ def _normalise_context(left: np.ndarray, up: np.ndarray, upper_left: np.ndarray)
 
 
 class LearnedPredictor:
-    """Deterministic, integer-only 9-input / 64 / 64 / 3 predictor."""
+    """Deterministic, integer-only 9-input / 32 / 3 predictor."""
 
     def __init__(
         self,
@@ -42,20 +42,14 @@ class LearnedPredictor:
         b1: np.ndarray,
         w2: np.ndarray,
         b2: np.ndarray,
-        w3: np.ndarray,
-        b3: np.ndarray,
     ) -> None:
         self.w1 = np.asarray(w1, dtype=np.int16)
         self.b1 = np.asarray(b1, dtype=np.int32)
         self.w2 = np.asarray(w2, dtype=np.int16)
         self.b2 = np.asarray(b2, dtype=np.int32)
-        self.w3 = np.asarray(w3, dtype=np.int16)
-        self.b3 = np.asarray(b3, dtype=np.int32)
-        if self.w1.shape != (9, 64) or self.b1.shape != (64,):
+        if self.w1.shape != (9, 32) or self.b1.shape != (32,):
             raise ValueError("invalid first layer shape")
-        if self.w2.shape != (64, 64) or self.b2.shape != (64,):
-            raise ValueError("invalid second layer shape")
-        if self.w3.shape != (64, 3) or self.b3.shape != (3,):
+        if self.w2.shape != (32, 3) or self.b2.shape != (3,):
             raise ValueError("invalid output layer shape")
 
     @classmethod
@@ -68,8 +62,7 @@ class LearnedPredictor:
         if not isinstance(data, dict) or data.get("format") != MODEL_VERSION:
             raise ValueError("unsupported Ponyo model format")
         return cls(
-            data["w1_q8_8"], data["b1_q8_8"], data["w2_q8_8"],
-            data["b2_q8_8"], data["w3_q8_8"], data["b3_q8_8"],
+            data["w1_q8_8"], data["b1_q8_8"], data["w2_q8_8"], data["b2_q8_8"],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -79,8 +72,6 @@ class LearnedPredictor:
             "b1_q8_8": self.b1.tolist(),
             "w2_q8_8": self.w2.tolist(),
             "b2_q8_8": self.b2.tolist(),
-            "w3_q8_8": self.w3.tolist(),
-            "b3_q8_8": self.b3.tolist(),
         }
 
     def predict_triplet(
@@ -89,10 +80,8 @@ class LearnedPredictor:
         x = _normalise_context(left, up, upper_left)
         h1 = (x @ self.w1.astype(np.int64)) >> 8
         h1 = np.clip(h1 + self.b1, 0, 8192)
-        h2 = (h1 @ self.w2.astype(np.int64)) >> 8
-        h2 = np.clip(h2 + self.b2, 0, 8192)
-        output = (h2 @ self.w3.astype(np.int64)) >> 8
-        output = np.clip(output + self.b3, -2048, 2048)
+        output = (h1 @ self.w2.astype(np.int64)) >> 8
+        output = np.clip(output + self.b2, -2048, 2048)
         y = 128 + _round_div(int(output[0]) * 127, 256)
         co = _round_div(int(output[1]) * 255, 256)
         cg = _round_div(int(output[2]) * 255, 256)
