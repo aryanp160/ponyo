@@ -116,9 +116,13 @@ def compress_and_compare(
                 image.save(target, format="WEBP", quality=85, method=6)
                 _save_result(rows, method, kind, target, original_bytes, "Lossy; quality setting 85")
             elif method == "JPEG quality 85":
-                jpeg_image = image.convert("RGB")
+                if image.mode == "RGBA":
+                    jpeg_image = Image.new("RGB", image.size, (255, 255, 255))
+                    jpeg_image.paste(image, mask=image.getchannel("A"))
+                else:
+                    jpeg_image = image.convert("RGB")
                 jpeg_image.save(target, format="JPEG", quality=85, optimize=True, progressive=True)
-                _save_result(rows, method, kind, target, original_bytes, "Lossy; alpha is flattened")
+                _save_result(rows, method, kind, target, original_bytes, "Lossy; transparency is composited on white")
             elif method == "TIFF LZW":
                 image.save(target, format="TIFF", compression="tiff_lzw")
                 _save_result(rows, method, kind, target, original_bytes, "Pixel-exact")
