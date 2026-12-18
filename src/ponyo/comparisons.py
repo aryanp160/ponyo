@@ -73,9 +73,14 @@ def compress_and_compare(
 
     with Image.open(src) as opened:
         if getattr(opened, "n_frames", 1) != 1:
-            raise ValueError("Animated images are not supported yet; use a single-frame image.")
-        has_alpha = "A" in opened.getbands()
+            raise ValueError("Animated images are not supported; use a single-frame image.")
+        has_alpha = "A" in opened.getbands() or opened.info.get("transparency") is not None
         image = opened.convert("RGBA" if has_alpha else "RGB")
+        png_source = (
+            opened.copy()
+            if opened.mode in ("1", "L", "LA", "P", "RGB", "RGBA", "I;16")
+            else image.copy()
+        )
 
     rows = [
         CompressionResult(
@@ -107,7 +112,7 @@ def compress_and_compare(
                 detail = "Trained predictor embedded" if stats.get("learned_model") else "Reference predictor"
                 _save_result(rows, method, kind, target, original_bytes, detail)
             elif method == "PNG optimized":
-                image.save(target, format="PNG", optimize=True, compress_level=9)
+                png_source.save(target, format="PNG", optimize=True, compress_level=9)
                 _save_result(rows, method, kind, target, original_bytes, "Pixel-exact")
             elif method == "WebP lossless":
                 image.save(target, format="WEBP", lossless=True, quality=100, method=6, exact=True)
