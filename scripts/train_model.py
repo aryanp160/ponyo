@@ -75,11 +75,9 @@ class PredictorNet(nn.Module):
     def __init__(self) -> None:
         super().__init__()
         self.layers = nn.Sequential(
-            nn.Linear(9, 64),
+            nn.Linear(9, 32),
             nn.ReLU(),
-            nn.Linear(64, 64),
-            nn.ReLU(),
-            nn.Linear(64, 3),
+            nn.Linear(32, 3),
         )
 
     def forward(self, values: torch.Tensor) -> torch.Tensor:
@@ -103,7 +101,7 @@ def choose_device(requested: str) -> torch.device:
 def export_quantised(model: PredictorNet) -> dict[str, object]:
     linear = [layer for layer in model.layers if isinstance(layer, nn.Linear)]
     result: dict[str, object] = {"format": MODEL_VERSION}
-    names = ("w1_q8_8", "b1_q8_8", "w2_q8_8", "b2_q8_8", "w3_q8_8", "b3_q8_8")
+    names = ("w1_q8_8", "b1_q8_8", "w2_q8_8", "b2_q8_8")
     for index, layer in enumerate(linear):
         weights = np.rint(layer.weight.detach().cpu().numpy().T * 256.0)
         biases = np.rint(layer.bias.detach().cpu().numpy() * 256.0)
