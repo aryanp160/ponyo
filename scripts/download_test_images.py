@@ -296,7 +296,12 @@ def load_existing_manifest(path: Path) -> set[str]:
         return set()
 
 
-def populate_dataset(root: Path, per_genre: int = 30, delay: float = 0.25) -> dict[str, int]:
+def populate_dataset(
+    root: Path,
+    per_genre: int = 30,
+    delay: float = 0.25,
+    use_text_search_fallback: bool = False,
+) -> dict[str, int]:
     root = root.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     manifest_path = root / "licenses.csv"
@@ -376,8 +381,8 @@ def populate_dataset(root: Path, per_genre: int = 30, delay: float = 0.25) -> di
                     manifest.flush()
                     print(f"  {count:02d}/{per_genre} {filename} ({size / 1024:.0f} KB)")
 
-            # Keep text search as a secondary fallback for any remaining slots.
-            for term in search_terms:
+            # Optional CirrusSearch fallback; disabled by default because it may be overloaded.
+            for term in (search_terms if use_text_search_fallback else ()):
                 if count >= per_genre:
                     break
                 try:
@@ -458,13 +463,23 @@ def main() -> None:
     )
     parser.add_argument("--per-genre", type=int, default=30)
     parser.add_argument("--delay", type=float, default=0.25)
+    parser.add_argument(
+        "--use-text-search-fallback",
+        action="store_true",
+        help="Also use Wikimedia text search for unfilled categories; may fail during search overload.",
+    )
     args = parser.parse_args()
     if args.per_genre < 1 or args.per_genre > 100:
         parser.error("--per-genre must be between 1 and 100")
     if args.delay < 0.1:
         parser.error("--delay must be at least 0.1 seconds to avoid hammering Commons")
     try:
-        counts = populate_dataset(args.dataset, args.per_genre, args.delay)
+        counts = populate_dataset(
+            args.dataset,
+            args.per_genre,
+            args.delay,
+            use_text_search_fallback=args.use_text_search_fallback,
+        )
     except (HTTPError, URLError, TimeoutError, OSError) as exc:
         print(f"Download stopped: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
