@@ -93,7 +93,7 @@ To populate the folders automatically from Wikimedia Commons, run:
 python scripts/download_test_images.py ./test_images --per-genre 30
 ```
 
-The downloader searches for raster images and accepts only metadata labelled CC0, Public Domain, CC BY, or CC BY-SA. It skips NC/ND and unclear licenses, downloads thumbnails up to 1600 pixels wide, and writes `licenses.csv` with the author, credit, license URL, and Commons source page. It also writes `DATASET_README.txt`. The Commons metadata is supplied by uploaders; review the source page and license before redistribution or commercial use. Keep this benchmark set separate from model-training data. If a category cannot reach 30 results, the downloader keeps what it found; rerun it later or add more images manually.
+The downloader first enumerates files directly from curated Wikimedia Commons categories using the category-members API, then falls back to text search for any remaining slots. This avoids relying only on the CirrusSearch backend. It accepts only metadata labelled CC0, Public Domain, CC BY, or CC BY-SA. It skips NC/ND and unclear licenses, downloads thumbnails up to 1600 pixels wide, and writes `licenses.csv` with the author, credit, license URL, and Commons source page. It retries temporary HTTP server/rate-limit errors and also writes `DATASET_README.txt`. The Commons metadata is supplied by uploaders; review the source page and license before redistribution or commercial use. Keep this benchmark set separate from model-training data. If a category cannot reach 30 results, the downloader keeps what it found; rerun it later or add more images manually.
 
 For Windows PowerShell, update the clone and fill the D: drive test folder with:
 
