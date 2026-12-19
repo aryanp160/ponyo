@@ -38,6 +38,21 @@ SUPPORTED_MIME = {
     "image/webp": ".webp",
 }
 
+
+# Direct category browsing avoids the CirrusSearch backend that was overloaded.
+CATEGORY_CANDIDATES: dict[str, tuple[str, ...]] = {
+    "transport": ("Category:Cars", "Category:Trains", "Category:Aircraft", "Category:Ships", "Category:Motorcycles"),
+    "portraits": ("Category:Portrait photographs", "Category:Portrait photography", "Category:People"),
+    "scenery": ("Category:Landscape photography", "Category:Landscapes", "Category:Mountains", "Category:Forests"),
+    "food": ("Category:Food photography", "Category:Food", "Category:Fruits", "Category:Vegetables"),
+    "architecture": ("Category:Architecture", "Category:Buildings", "Category:Interiors", "Category:Bridges"),
+    "animals": ("Category:Animal photographs", "Category:Birds", "Category:Mammals", "Category:Dogs", "Category:Cats"),
+    "products": ("Category:Product photography", "Category:Consumer goods", "Category:Cameras", "Category:Household goods"),
+    "text_screenshots": ("Category:Diagrams", "Category:Charts", "Category:Maps", "Category:Computer screenshots"),
+    "night_low_light": ("Category:Night photography", "Category:Night scenes", "Category:Cities at night", "Category:Night skies"),
+    "mixed_everyday": ("Category:Street photography", "Category:Markets", "Category:Public squares", "Category:Everyday life"),
+}
+
 GENRES: dict[str, tuple[str, ...]] = {
     "transport": (
         "cars automobiles road vehicle photography",
@@ -167,6 +182,39 @@ def search_pages(search_term: str, delay: float) -> list[dict[str, Any]]:
     return pages if isinstance(pages, list) else []
 
 
+
+def category_pages(category_title: str, delay: float) -> list[dict[str, Any]]:
+    """List files in a Commons category without calling CirrusSearch."""
+    pages: list[dict[str, Any]] = []
+    continuation: str | None = None
+    for _ in range(4):
+        params = {
+            "action": "query",
+            "generator": "categorymembers",
+            "gcmtitle": category_title,
+            "gcmtype": "file",
+            "gcmnamespace": "6",
+            "gcmlimit": "50",
+            "prop": "imageinfo",
+            "iiprop": "url|extmetadata",
+            "iiurlwidth": str(THUMBNAIL_WIDTH),
+            "format": "json",
+            "formatversion": "2",
+        }
+        if continuation:
+            params["gcmcontinue"] = continuation
+        result = request_json(params, delay)
+        found = result.get("query", {}).get("pages", [])
+        if isinstance(found, dict):
+            pages.extend(found.values())
+        elif isinstance(found, list):
+            pages.extend(found)
+        continuation = result.get("continue", {}).get("gcmcontinue")
+        if not continuation:
+            break
+    return pages
+
+
 def image_candidate(page: dict[str, Any]) -> dict[str, str] | None:
     infos = page.get("imageinfo") or []
     if not infos:
@@ -264,6 +312,53 @@ def populate_dataset(root: Path, per_genre: int = 30, delay: float = 0.25) -> di
                 continue
 
             print(f"\n[{genre}] looking for {per_genre - count} more images…")
+            # First try direct category enumeration; unlike text search this does not
+            # require the CirrusSearch index and is more resilient during overload.
+            for category_title in CATEGORY_CANDIDATES.get(genre, ()):
+                if count >= per_genre:
+                    break
+                try:
+                    pages = category_pages(category_title, delay)
+                except (HTTPError, URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
+                    print(f"  Category unavailable ({category_title}): {exc}")
+                    continue
+
+                for page in pages:
+                    if count >= per_genre:
+                        break
+                    candidate = image_candidate(page)
+                    if candidate is None:
+                        continue
+                    title = candidate["title"]
+                    if not title or title in seen_titles:
+                        continue
+                    filename = f"{count + 1:03d}{candidate['extension']}"
+                    destination = folder / filename
+                    try:
+                        size = download_image(candidate, destination)
+                    except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+                        print(f"  Skipping {title}: {exc}")
+                        continue
+                    time.sleep(delay)
+                    seen_titles.add(title)
+                    count += 1
+                    writer.writerow({
+                        "genre": genre,
+                        "filename": str(destination.relative_to(root)),
+                        "title": title,
+                        "author": candidate["author"],
+                        "credit": candidate["credit"],
+                        "description": candidate["description"],
+                        "license": candidate["license"],
+                        "license_url": candidate["license_url"],
+                        "file_page_url": candidate["page_url"],
+                        "original_file_url": candidate["source_url"],
+                        "downloaded_from_url": candidate["download_url"],
+                    })
+                    manifest.flush()
+                    print(f"  {count:02d}/{per_genre} {filename} ({size / 1024:.0f} KB)")
+
+            # Keep text search as a secondary fallback for any remaining slots.
             for term in search_terms:
                 if count >= per_genre:
                     break
