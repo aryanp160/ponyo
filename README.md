@@ -87,20 +87,40 @@ test_images/
 
 Aim for at least 25–30 different images per genre (roughly 250–300 images across ten genres), with similar counts per genre. Include varied resolutions and both PNG and JPEG inputs, but preserve the original source files and record their licenses.
 
-To populate the folders automatically from Wikimedia Commons, run:
+### Fast uncurated sample (recommended first)
+
+To stop spending time searching genre-specific categories, download a random sample of raster files from Wikimedia Commons:
+
+```bash
+python scripts/download_random_images.py ./random_dataset --count 300
+```
+
+This uses Commons' random-file API, accepts decodable JPEG/PNG/WebP thumbnails at least 256 px in each dimension, and stores them in `random_dataset/random_images/`. It does not pretend the sample is genre-balanced. The script prints progress as each batch is checked and each image is saved. It records available author, license, and source-page metadata in `licenses.csv`; check the original Commons pages before redistribution or publication. Keep this test sample separate from model-training data.
+
+For Windows PowerShell:
+
+```powershell
+git pull origin main
+python .\\scripts\\download_random_images.py D:\\Ponyo\\random_dataset --count 300
+```
+
+Then evaluate the random sample:
+
+```powershell
+python .\\scripts\\evaluate_genres.py D:\\Ponyo\\random_dataset --output D:\\Ponyo\\random_benchmark
+```
+
+The CSV summary will identify the input folder as `random_images`; it is an uncurated sample, not a genre-specific result.
+
+### Optional: genre-balanced dataset
+
+The slower category downloader remains available when separate genre folders are required:
 
 ```bash
 python scripts/download_test_images.py ./test_images --per-genre 30
 ```
 
-The downloader first enumerates files directly from curated Wikimedia Commons categories using the category-members API, then falls back to text search for any remaining slots. This avoids relying only on the CirrusSearch backend. It accepts only metadata labelled CC0, Public Domain, CC BY, or CC BY-SA. It skips NC/ND and unclear licenses, downloads thumbnails up to 1600 pixels wide, and writes `licenses.csv` with the author, credit, license URL, and Commons source page. It retries temporary HTTP server/rate-limit errors and also writes `DATASET_README.txt`. The Commons metadata is supplied by uploaders; review the source page and license before redistribution or commercial use. Keep this benchmark set separate from model-training data. If a category cannot reach 30 results, the downloader keeps what it found; rerun it later or add more images manually.
-
-For Windows PowerShell, update the clone and fill the D: drive test folder with:
-
-```powershell
-git pull
-python .\\scripts\\download_test_images.py D:\\Ponyo\\test_images --per-genre 30
-```
+It enumerates Wikimedia Commons categories and accepts only metadata labelled CC0, Public Domain, CC BY, or CC BY-SA. It downloads thumbnails up to 1600 pixels wide and writes the author, credit, license URL, and Commons source page to `licenses.csv`. Category traversal may take longer and some folders may remain underfilled. The Commons metadata is supplied by uploaders; review each original source page before redistribution or commercial use.
 
 For a quick smoke run after download, pass `--limit-per-genre 2` to the evaluator; omit that option for the full suite.
 
