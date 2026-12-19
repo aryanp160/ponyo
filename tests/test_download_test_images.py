@@ -58,3 +58,17 @@ def test_category_pages_uses_direct_category_members_api(monkeypatch):
     assert [page["title"] for page in pages] == ["File:A.jpg", "File:B.jpg"]
     assert all(call[0]["generator"] == "categorymembers" for call in calls)
     assert all(call[0]["gcmtitle"] == "Category:Cars" for call in calls)
+
+
+def test_download_defaults_to_category_browsing_without_text_search(monkeypatch, tmp_path):
+    from scripts import download_test_images as downloader
+
+    monkeypatch.setattr(downloader, "category_pages", lambda category, delay: [])
+
+    def forbidden_search(term, delay):
+        raise AssertionError("CirrusSearch should be opt-in only")
+
+    monkeypatch.setattr(downloader, "search_pages", forbidden_search)
+    counts = downloader.populate_dataset(tmp_path, per_genre=1, delay=0.1)
+    assert set(counts) == set(downloader.GENRES)
+    assert all(count == 0 for count in counts.values())
