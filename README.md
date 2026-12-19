@@ -85,7 +85,24 @@ test_images/
   mixed_everyday/  # street scenes, events, cluttered scenes
 ```
 
-Aim for at least 25–30 different images per genre (roughly 250–300 images across ten genres), with similar counts per genre. Include varied resolutions and both PNG and JPEG inputs, but preserve the original source files and record their licenses. For a quick smoke run, pass `--limit-per-genre 2`; omit that option for the full suite.
+Aim for at least 25–30 different images per genre (roughly 250–300 images across ten genres), with similar counts per genre. Include varied resolutions and both PNG and JPEG inputs, but preserve the original source files and record their licenses.
+
+To populate the folders automatically from Wikimedia Commons, run:
+
+```bash
+python scripts/download_test_images.py ./test_images --per-genre 30
+```
+
+The downloader searches for raster images and accepts only metadata labelled CC0, Public Domain, CC BY, or CC BY-SA. It skips NC/ND and unclear licenses, downloads thumbnails up to 1600 pixels wide, and writes `licenses.csv` with the author, credit, license URL, and Commons source page. It also writes `DATASET_README.txt`. The Commons metadata is supplied by uploaders; review the source page and license before redistribution or commercial use. Keep this benchmark set separate from model-training data. If a category cannot reach 30 results, the downloader keeps what it found; rerun it later or add more images manually.
+
+For Windows PowerShell, update the clone and fill the D: drive test folder with:
+
+```powershell
+git pull
+python .\\scripts\\download_test_images.py D:\\Ponyo\\test_images --per-genre 30
+```
+
+For a quick smoke run after download, pass `--limit-per-genre 2` to the evaluator; omit that option for the full suite.
 
 Install JPEG XL and run:
 
