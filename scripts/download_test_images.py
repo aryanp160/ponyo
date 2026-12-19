@@ -41,16 +41,44 @@ SUPPORTED_MIME = {
 
 # Direct category browsing avoids the CirrusSearch backend that was overloaded.
 CATEGORY_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "transport": ("Category:Cars", "Category:Trains", "Category:Aircraft", "Category:Ships", "Category:Motorcycles"),
-    "portraits": ("Category:Portrait photographs", "Category:Portrait photography", "Category:People"),
-    "scenery": ("Category:Landscape photography", "Category:Landscapes", "Category:Mountains", "Category:Forests"),
-    "food": ("Category:Food photography", "Category:Food", "Category:Fruits", "Category:Vegetables"),
-    "architecture": ("Category:Architecture", "Category:Buildings", "Category:Interiors", "Category:Bridges"),
-    "animals": ("Category:Animal photographs", "Category:Birds", "Category:Mammals", "Category:Dogs", "Category:Cats"),
-    "products": ("Category:Product photography", "Category:Consumer goods", "Category:Cameras", "Category:Household goods"),
-    "text_screenshots": ("Category:Diagrams", "Category:Charts", "Category:Maps", "Category:Computer screenshots"),
-    "night_low_light": ("Category:Night photography", "Category:Night scenes", "Category:Cities at night", "Category:Night skies"),
-    "mixed_everyday": ("Category:Street photography", "Category:Markets", "Category:Public squares", "Category:Everyday life"),
+    "transport": (
+        "Category:Photographs of vehicles", "Category:Cars", "Category:Trains",
+        "Category:Aircraft", "Category:Ships", "Category:Motorcycles",
+    ),
+    "portraits": (
+        "Category:Portrait photography", "Category:Portrait photographs",
+    ),
+    "scenery": (
+        "Category:Landscape photography", "Category:Landscape",
+        "Category:Photographs of landscapes",
+    ),
+    "food": (
+        "Category:Food photography", "Category:Photographs of food", "Category:Food",
+    ),
+    "architecture": (
+        "Category:Architecture", "Category:Buildings", "Category:Bridges",
+        "Category:Interiors",
+    ),
+    "animals": (
+        "Category:Animal photography", "Category:Photographs of animals",
+        "Category:Birds", "Category:Mammals",
+    ),
+    "products": (
+        "Category:Product photography", "Category:Products",
+        "Category:Consumer goods",
+    ),
+    "text_screenshots": (
+        "Category:Diagrams", "Category:Charts", "Category:Maps",
+        "Category:Computer screenshots",
+    ),
+    "night_low_light": (
+        "Category:Night photography", "Category:Night scenes",
+        "Category:Cities at night", "Category:Night skies",
+    ),
+    "mixed_everyday": (
+        "Category:Street photography", "Category:Everyday life",
+        "Category:Markets", "Category:Public squares",
+    ),
 }
 
 GENRES: dict[str, tuple[str, ...]] = {
@@ -290,6 +318,10 @@ def category_pages(category_title: str, delay: float) -> list[dict[str, Any]]:
         except (HTTPError, URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
             print(f"  Category unavailable ({current}): {exc}")
             continue
+        print(
+            f"  Browsed {current}: {len(files)} direct files, "
+            f"{len(subcategories)} subcategories"
+        )
         for title in files:
             if title not in seen_files:
                 seen_files.add(title)
