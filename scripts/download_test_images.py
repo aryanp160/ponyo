@@ -201,36 +201,106 @@ def search_pages(search_term: str, delay: float) -> list[dict[str, Any]]:
 
 
 
-def category_pages(category_title: str, delay: float) -> list[dict[str, Any]]:
-    """List files in a Commons category without calling CirrusSearch."""
-    pages: list[dict[str, Any]] = []
+def _category_member_titles(category_title: str, delay: float) -> tuple[list[str], list[str]]:
+    """Return direct file and subcategory titles using list=categorymembers."""
+    files: list[str] = []
+    subcategories: list[str] = []
     continuation: str | None = None
-    for _ in range(4):
+    for _ in range(5):
         params = {
             "action": "query",
-            "generator": "categorymembers",
-            "gcmtitle": category_title,
-            "gcmtype": "file",
-            "gcmnamespace": "6",
-            "gcmlimit": "25",
+            "list": "categorymembers",
+            "cmtitle": category_title,
+            "cmtype": "file|subcat",
+            "cmlimit": "100",
+            "format": "json",
+            "formatversion": "2",
+        }
+        if continuation:
+            params["cmcontinue"] = continuation
+        result = request_json(params, delay)
+        members = result.get("query", {}).get("categorymembers", [])
+        if isinstance(members, dict):
+            members = members.get("cm", [])
+        for member in members:
+            title = str(member.get("title", ""))
+            if title.startswith("File:"):
+                files.append(title)
+            elif title.startswith("Category:"):
+                subcategories.append(title)
+        continuation = result.get("continue", {}).get("cmcontinue")
+        if not continuation:
+            break
+    return files, subcategories
+
+
+def _image_info_pages(file_titles: list[str], delay: float) -> list[dict[str, Any]]:
+    """Fetch metadata in small batches; retry a failed batch file-by-file."""
+    pages: list[dict[str, Any]] = []
+    for offset in range(0, len(file_titles), 8):
+        batch = file_titles[offset : offset + 8]
+        params = {
+            "action": "query",
+            "titles": "|".join(batch),
             "prop": "imageinfo",
             "iiprop": "url|extmetadata",
             "iiurlwidth": str(THUMBNAIL_WIDTH),
             "format": "json",
             "formatversion": "2",
         }
-        if continuation:
-            params["gcmcontinue"] = continuation
-        result = request_json(params, delay)
-        found = result.get("query", {}).get("pages", [])
-        if isinstance(found, dict):
-            pages.extend(found.values())
-        elif isinstance(found, list):
-            pages.extend(found)
-        continuation = result.get("continue", {}).get("gcmcontinue")
-        if not continuation:
-            break
+        try:
+            result = request_json(params, delay)
+            found = result.get("query", {}).get("pages", [])
+            if isinstance(found, dict):
+                found = list(found.values())
+            pages.extend(found if isinstance(found, list) else [])
+        except (HTTPError, URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as batch_error:
+            # One invalid SVG or unusual file can break thumbnail normalization for a
+            # whole batch. Isolate each file so valid neighbouring files still work.
+            print(f"  Metadata batch skipped ({len(batch)} files): {batch_error}")
+            for title in batch:
+                single_params = dict(params)
+                single_params["titles"] = title
+                try:
+                    result = request_json(single_params, delay)
+                    found = result.get("query", {}).get("pages", [])
+                    if isinstance(found, dict):
+                        found = list(found.values())
+                    pages.extend(found if isinstance(found, list) else [])
+                except (HTTPError, URLError, TimeoutError, RuntimeError, json.JSONDecodeError):
+                    continue
     return pages
+
+
+def category_pages(category_title: str, delay: float) -> list[dict[str, Any]]:
+    """Walk a bounded category tree, then fetch file metadata independently."""
+    pending: list[tuple[str, int]] = [(category_title, 0)]
+    visited: set[str] = set()
+    file_titles: list[str] = []
+    seen_files: set[str] = set()
+    max_categories = 24
+    max_files = 180
+    while pending and len(visited) < max_categories and len(file_titles) < max_files:
+        current, depth = pending.pop(0)
+        if current in visited:
+            continue
+        visited.add(current)
+        try:
+            files, subcategories = _category_member_titles(current, delay)
+        except (HTTPError, URLError, TimeoutError, RuntimeError, json.JSONDecodeError) as exc:
+            print(f"  Category unavailable ({current}): {exc}")
+            continue
+        for title in files:
+            if title not in seen_files:
+                seen_files.add(title)
+                file_titles.append(title)
+                if len(file_titles) >= max_files:
+                    break
+        if depth < 2:
+            for subcategory in subcategories:
+                if subcategory not in visited and len(visited) + len(pending) < max_categories:
+                    pending.append((subcategory, depth + 1))
+    return _image_info_pages(file_titles, delay)
 
 
 def image_candidate(page: dict[str, Any]) -> dict[str, str] | None:
