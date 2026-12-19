@@ -22,5 +22,5 @@ jobs:
       - run: python -m pip install -e ".[dev,desktop]"
       - run: python -m compileall -q src scripts
       - run: python -c "import ponyo.gui; import ponyo.comparisons"
-      - run: pytest
+      - run: python -m pytest
       - run: ruff check src tests scripts
