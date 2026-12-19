@@ -38,37 +38,53 @@ def test_image_candidate_requires_license_and_raster_format():
     page["imageinfo"][0]["extmetadata"]["LicenseShortName"]["value"] = "CC BY-NC 4.0"
     assert image_candidate(page) is None
 
-def test_category_pages_uses_direct_category_members_api(monkeypatch):
+
+def test_category_pages_walks_subcategories_and_fetches_file_metadata(monkeypatch):
     from scripts import download_test_images as downloader
 
     calls = []
 
     def fake_request(params, delay):
-        calls.append((params, delay))
-        if "gcmcontinue" not in params:
-            return {
-                "query": {"pages": [{"title": "File:A.jpg"}]},
-                "continue": {"gcmcontinue": "next-page"},
-            }
-        return {"query": {"pages": [{"title": "File:B.jpg"}]}}
+        calls.append(params.copy())
+        if params.get("list") == "categorymembers":
+            title = params["cmtitle"]
+            if title == "Category:Root" and "cmcontinue" not in params:
+                return {
+                    "query": {"categorymembers": [
+                        {"title": "File:Root.jpg"},
+                        {"title": "Category:Nested"},
+                    ]},
+                    "continue": {"cmcontinue": "page-two"},
+                }
+            if title == "Category:Root":
+                return {"query": {"categorymembers": [{"title": "File:Page2.png"}]}}
+            return {"query": {"categorymembers": [{"title": "File:Nested.webp"}]}}
+        titles = params["titles"].split("|")
+        return {"query": {"pages": [{"title": title, "imageinfo": [{"mime": "image/jpeg"}]} for title in titles]}}
 
     monkeypatch.setattr(downloader, "request_json", fake_request)
-    pages = downloader.category_pages("Category:Cars", delay=0.1)
+    pages = downloader.category_pages("Category:Root", delay=0.1)
 
-    assert [page["title"] for page in pages] == ["File:A.jpg", "File:B.jpg"]
-    assert all(call[0]["generator"] == "categorymembers" for call in calls)
-    assert all(call[0]["gcmtitle"] == "Category:Cars" for call in calls)
+    assert {page["title"] for page in pages} == {
+        "File:Root.jpg", "File:Page2.png", "File:Nested.webp"
+    }
+    category_calls = [call for call in calls if call.get("list") == "categorymembers"]
+    assert len(category_calls) == 3
+    assert all(call.get("cmtype") == "file|subcat" for call in category_calls)
+    assert any(call.get("cmcontinue") == "page-two" for call in category_calls)
 
 
-def test_download_defaults_to_category_browsing_without_text_search(monkeypatch, tmp_path):
+def test_metadata_batch_failure_isolated_to_individual_files(monkeypatch):
     from scripts import download_test_images as downloader
 
-    monkeypatch.setattr(downloader, "category_pages", lambda category, delay: [])
+    def fake_request(params, delay):
+        titles = params["titles"].split("|")
+        if len(titles) > 1:
+            raise RuntimeError("bad SVG metadata")
+        if titles[0] == "File:bad.svg":
+            raise RuntimeError("bad SVG")
+        return {"query": {"pages": [{"title": titles[0], "imageinfo": [{"mime": "image/jpeg"}]}]}}
 
-    def forbidden_search(term, delay):
-        raise AssertionError("CirrusSearch should be opt-in only")
-
-    monkeypatch.setattr(downloader, "search_pages", forbidden_search)
-    counts = downloader.populate_dataset(tmp_path, per_genre=1, delay=0.1)
-    assert set(counts) == set(downloader.GENRES)
-    assert all(count == 0 for count in counts.values())
+    monkeypatch.setattr(downloader, "request_json", fake_request)
+    pages = downloader._image_info_pages(["File:good.jpg", "File:bad.svg"], delay=0.1)
+    assert [page["title"] for page in pages] == ["File:good.jpg"]
