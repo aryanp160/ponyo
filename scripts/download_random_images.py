@@ -34,9 +34,9 @@ BATCH_SIZE = 10
 
 def clean_text(value: object) -> str:
     value = str(value or "")
-    value = re.sub(r"<br\\s*/?>", " ", value, flags=re.IGNORECASE)
+    value = re.sub(r"<br\s*/?>", " ", value, flags=re.IGNORECASE)
     value = re.sub(r"<[^>]*>", " ", value)
-    return re.sub(r"\\s+", " ", html.unescape(value)).strip()
+    return re.sub(r"\s+", " ", html.unescape(value)).strip()
 
 
 def metadata_value(metadata: dict[str, Any], key: str) -> str:
@@ -222,7 +222,7 @@ def populate_dataset(
         round_number = 0
         while saved < count and round_number < max_rounds:
             round_number += 1
-            print(f"\\n[batch {round_number}/{max_rounds}] Need {count - saved} more image(s)…", flush=True)
+            print(f"\n[batch {round_number}/{max_rounds}] Need {count - saved} more image(s)…", flush=True)
             titles = random_file_titles(delay)
             titles = [title for title in titles if title not in seen]
             if not titles:
@@ -261,16 +261,16 @@ def populate_dataset(
                 print(f"  [{saved}/{count}] {destination.name} ({size / 1024:.0f} KB)", flush=True)
 
     (root / "DATASET_README.txt").write_text(
-        "Ponyo random image benchmark sample\\n"
-        "====================================\\n"
-        "This is an uncurated random sample of raster files from Wikimedia Commons.\\n"
-        "It is not balanced or labelled by genre.\\n"
-        "licenses.csv records the available author, license, and source-page metadata.\\n"
-        "Review each original Commons file page before redistribution or publication.\\n"
-        "Keep this benchmark sample separate from any model-training dataset.\\n",
+        "Ponyo random image benchmark sample\n"
+        "====================================\n"
+        "This is an uncurated random sample of raster files from Wikimedia Commons.\n"
+        "It is not balanced or labelled by genre.\n"
+        "licenses.csv records the available author, license, and source-page metadata.\n"
+        "Review each original Commons file page before redistribution or publication.\n"
+        "Keep this benchmark sample separate from any model-training dataset.\n",
         encoding="utf-8",
     )
-    print(f"\\nFinished: {saved}/{count} images in {image_dir}")
+    print(f"\nFinished: {saved}/{count} images in {image_dir}")
     print(f"Attribution manifest: {manifest_path}")
     return saved
 
