@@ -153,8 +153,26 @@ def allowed_license(short_name: str, license_url: str) -> bool:
 def request_json(params: dict[str, str], delay: float) -> dict[str, Any]:
     url = API_URL + "?" + urlencode(params)
     request = Request(url, headers={"User-Agent": USER_AGENT})
-    with urlopen(request, timeout=45) as response:
-        payload = response.read()
+    last_error: Exception | None = None
+    for attempt in range(4):
+        try:
+            with urlopen(request, timeout=45) as response:
+                payload = response.read()
+            break
+        except HTTPError as exc:
+            last_error = exc
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 3:
+                raise
+            time.sleep(delay * (2 ** (attempt + 1)))
+        except URLError as exc:
+            last_error = exc
+            if attempt == 3:
+                raise
+            time.sleep(delay * (2 ** (attempt + 1)))
+    else:
+        if last_error:
+            raise last_error
+        raise RuntimeError("Wikimedia API request failed without a response")
     time.sleep(delay)
     decoded = json.loads(payload.decode("utf-8"))
     if "error" in decoded:
@@ -194,7 +212,7 @@ def category_pages(category_title: str, delay: float) -> list[dict[str, Any]]:
             "gcmtitle": category_title,
             "gcmtype": "file",
             "gcmnamespace": "6",
-            "gcmlimit": "50",
+            "gcmlimit": "25",
             "prop": "imageinfo",
             "iiprop": "url|extmetadata",
             "iiurlwidth": str(THUMBNAIL_WIDTH),
