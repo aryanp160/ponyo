@@ -62,10 +62,12 @@ def _run_cjxl(
     source: Path,
     target: Path,
     distance: float,
+    lossless_jpeg: bool,
 ) -> None:
     command = [
         executable,
         f"--distance={distance}",
+        f"--lossless_jpeg={1 if lossless_jpeg else 0}",
         "--effort=7",
         str(source),
         str(target),
@@ -178,12 +180,12 @@ def compress_and_compare(
             elif method == "JPEG XL lossless":
                 if cjxl is None:
                     raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
-                _run_cjxl(cjxl, src, target, distance=0.0)
+                _run_cjxl(cjxl, src, target, distance=0.0, lossless_jpeg=True)
                 detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
             elif method == "JPEG XL distance 1.0":
                 if cjxl is None:
                     raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
-                _run_cjxl(cjxl, src, target, distance=1.0)
+                _run_cjxl(cjxl, src, target, distance=1.0, lossless_jpeg=False)
                 detail = "libjxl cjxl; --distance=1.0 (lossy)"
             elapsed = time.perf_counter() - started
             _save_result(
