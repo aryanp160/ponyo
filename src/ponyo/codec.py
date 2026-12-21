@@ -12,9 +12,9 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
+from .checkerboard import get_four_neighbor_context
 from .entropy import decode_bytes, encode_bytes
 from .errors import FormatError, IntegrityError
-from .checkerboard import get_four_neighbor_context
 from .learned import FourNeighborPredictor, LearnedPredictor, load_default_model, load_model
 from .predict import build_residuals, reconstruct, signed_to_unsigned, unsigned_to_signed
 from .transforms import inverse_pixels, transform_pixels
