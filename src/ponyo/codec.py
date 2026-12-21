@@ -356,7 +356,7 @@ def encode_image(
         webp_header: dict[str, object] = {
             "width": width, "height": height, "mode": mode, "channels": channels,
             "coding_mode": "webp-lossless-backend", "backend": "Pillow/libwebp",
-            "lossless": True, "pixel_sha256": digest,
+            "entropy": "libwebp-lossless", "lossless": True, "pixel_sha256": digest,
         }
         candidates["webp-lossless-backend"] = (
             webp_header, webp_payload, len(webp_payload)
