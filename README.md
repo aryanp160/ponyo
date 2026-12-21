@@ -44,16 +44,16 @@ ponyo-gui
 
 ## Browser camera demo
 
-Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and show a codec comparison table with output sizes, size change versus raw pixels, encode time, and downloadable outputs. An image picker is available as a fallback.
+Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo against established codecs and show sizes, reductions versus raw pixels, timings, and downloadable outputs. An image picker follows the identical train-then-compare workflow.
 
 Install and launch from the repository root:
 
 ```bash
-python -m pip install -e ".[web]"
+python -m pip install -e ".[web,ml]"
 ponyo-web
 ```
 
-Open http://127.0.0.1:8765 and press **Enable camera**. Allow the browser permission, then choose **Capture & compare**. The browser exports the captured video frame as PNG; this is a lossless PNG representation of the browser's decoded camera frame, not a sensor RAW/DNG capture. Image uploads are also decoded and normalized to RGB/RGBA pixels before encoding.
+Open http://127.0.0.1:8765 and press **Enable camera**. Allow browser permission, then choose **Capture · train · compare**. Ponyo trains on every pixel in the captured frame first; the results comparison starts only after training finishes. Choosing an uploaded image performs the same automatic sequence. The browser exports the captured video frame as PNG; this is a lossless PNG representation of the browser's decoded camera frame, not a sensor RAW/DNG capture. Image uploads are also decoded and normalized to RGB/RGBA pixels before training and encoding. PyTorch is needed for this automatic training workflow.
 
 For a phone to access the app running on another computer, bind it to the local network and provide a trusted HTTPS certificate:
 

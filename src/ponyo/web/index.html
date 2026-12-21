@@ -139,7 +139,7 @@
     <section class="intro">
       <div class="eyebrow">Live image compression experiment</div>
       <h2>One frame. Every codec.<br>Measured fairly.</h2>
-      <p>Capture a photo or choose an image. Ponyo and established codecs will encode the exact same decoded pixels, then appear side by side with file sizes and timings.</p>
+      <p>Capture a photo or choose an image. Ponyo first trains its image-specific model on every pixel of that frame, then Ponyo and established codecs encode the exact same decoded pixels for a side-by-side comparison.</p>
     </section>
 
     <main class="layout">
@@ -152,11 +152,11 @@
         <div class="camera-actions">
           <button class="button primary" id="startCamera">Enable camera</button>
           <button class="button" id="switchCamera" disabled>Switch camera</button>
-          <button class="button primary" id="captureButton" disabled>Capture & compare</button>
+          <button class="button primary" id="captureButton" disabled>Capture · train · compare</button>
           <button class="button" id="stopCamera" disabled>Stop</button>
           <label class="upload"><span class="button">Choose image</span><input type="file" id="imagePicker" accept="image/*"></label>
         </div>
-        <p class="hint">Camera capture uses a PNG export of the browser's camera frame—not a JPEG re-save. Image uploads are decoded to pixels before comparison.</p>
+        <p class="hint">One click does everything: Ponyo trains on every pixel in this image first, then compares its trained codec with the others. Camera frames and uploads stay on this computer.</p>
         <div class="preview-wrap" id="previewWrap">
           <div class="preview-label" id="previewLabel">Captured source frame</div>
           <img class="preview-img" id="preview" alt="Captured frame preview">
@@ -171,9 +171,10 @@
         </div>
         <div class="loading" id="loading">
           <div class="spinner"></div>
-          <strong style="color:#e5ecf9">Encoding the same pixel data…</strong>
-          <p style="font-size:12px">Ponyo's research encoder may take longer than native codecs. Keep this page open.</p>
-          <p style="font-size:11px">Lossless and lossy results are reported separately.</p>
+          <strong id="loadingTitle" style="color:#e5ecf9">Training Ponyo on this image…</strong>
+          <p id="loadingMessage" style="font-size:12px">Every pixel is used to train the image-specific predictor before comparisons begin.</p>
+          <div style="height:7px;background:#24334d;border-radius:9px;overflow:hidden;margin:14px auto;max-width:280px"><div id="jobProgress" style="height:100%;width:0;background:#8cafff;transition:width .25s"></div></div>
+          <p id="loadingStep" style="font-size:11px">Step 1 of 2 · Train image-specific model</p>
         </div>
         <div id="results">
           <div class="stats">
@@ -188,6 +189,7 @@
             </table>
           </div>
           <p class="footnote">Positive means smaller than the uncompressed pixel buffer. Negative means the compressed file is larger than that buffer. A lossy file is not pixel-identical.</p>
+          <div class="method-note" id="trainingNote"><strong>Training:</strong> model training details will appear here.</div>
           <div class="method-note"><strong>Fair-input rule:</strong> every encoder starts from one normalized RGB/RGBA PNG. JPEG is an output option only; an uploaded JPEG is decoded first and is never used as the size baseline.</div>
         </div>
       </section>
@@ -316,6 +318,14 @@
       })[char]);
     }
     function renderResults(data) {
+      const training = data.training || {};
+      document.getElementById("trainingNote").innerHTML =
+        '<strong>Image-adaptive training:</strong> ' +
+        escapeText((training.training_pixels || 0).toLocaleString()) +
+        ' pixels · ' + escapeText(training.epochs || 0) +
+        ' epochs · ' + escapeText(training.device || "auto") +
+        ' · model ' + formatBytes(training.model_bytes || 0) +
+        '. The trained model is embedded in Ponyo’s output file.';
       document.getElementById("frameDimensions").textContent = data.width + " × " + data.height;
       document.getElementById("frameChannels").textContent = data.channels === 4 ? "RGBA · 4 channels" : "RGB · 3 channels";
       document.getElementById("rawSize").textContent = formatBytes(data.raw_pixel_bytes);
@@ -367,22 +377,56 @@
       loading.classList.remove("show");
       results.classList.add("show");
     }
+    function delay(milliseconds) {
+      return new Promise(resolve => setTimeout(resolve, milliseconds));
+    }
     async function compareBlob(blob) {
       captureButton.disabled = true;
       startButton.disabled = true;
       switchButton.disabled = true;
+      imagePicker.disabled = true;
       loading.classList.add("show");
       emptyState.style.display = "none";
       results.classList.remove("show");
-      setStatus("Comparing identical decoded pixels across the available codecs…", "busy");
+      document.getElementById("loadingTitle").textContent = "Training Ponyo on this image…";
+      document.getElementById("loadingMessage").textContent = "Using every pixel to train an image-specific four-neighbour model.";
+      document.getElementById("loadingStep").textContent = "Step 1 of 2 · Train image-specific model";
+      document.getElementById("jobProgress").style.width = "0%";
+      setStatus("Saving image locally and starting image-specific training…", "busy");
       const form = new FormData();
       form.append("file", blob, "camera-frame.png");
       try {
         const response = await fetch("/api/compare", { method: "POST", body: form });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.detail || "Comparison failed.");
-        renderResults(data);
-        setStatus("Comparison complete · results and encoded files are saved locally.", "live");
+        const queued = await response.json();
+        if (!response.ok) throw new Error(queued.detail || "Could not start image training.");
+        let finalResult = null;
+        while (true) {
+          await delay(500);
+          const statusResponse = await fetch("/api/status/" + encodeURIComponent(queued.session_id));
+          const job = await statusResponse.json();
+          if (!statusResponse.ok) throw new Error(job.detail || "Could not read training status.");
+          if (job.stage === "training") {
+            document.getElementById("loadingTitle").textContent = "Training Ponyo on this image…";
+            document.getElementById("loadingMessage").textContent = job.message || "Training on every pixel…";
+            document.getElementById("loadingStep").textContent = "Step 1 of 2 · " + (job.epoch || 0) + " / " + (job.epochs || 5) + " epochs";
+            document.getElementById("jobProgress").style.width = Math.round((job.progress || 0) * 50) + "%";
+            setStatus(job.message || "Training image-adaptive model…", "busy");
+          } else if (job.stage === "comparison") {
+            document.getElementById("loadingTitle").textContent = "Model trained · comparing codecs…";
+            document.getElementById("loadingMessage").textContent = job.message || "Encoding the same decoded pixels with all codecs.";
+            document.getElementById("loadingStep").textContent = "Step 2 of 2 · Encode and compare";
+            document.getElementById("jobProgress").style.width = "55%";
+            setStatus(job.message || "Comparing codecs…", "busy");
+          } else if (job.status === "completed") {
+            finalResult = job.result;
+            break;
+          } else if (job.status === "failed") {
+            throw new Error(job.error || job.message || "Image training or comparison failed.");
+          }
+        }
+        renderResults(finalResult);
+        document.getElementById("jobProgress").style.width = "100%";
+        setStatus("Image trained and comparison complete · all files saved locally.", "live");
       } catch (error) {
         loading.classList.remove("show");
         emptyState.style.display = "grid";
@@ -391,6 +435,7 @@
         captureButton.disabled = !stream;
         startButton.disabled = false;
         switchButton.disabled = !stream;
+        imagePicker.disabled = false;
       }
     }
     startButton.addEventListener("click", startCamera);
