@@ -4,8 +4,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ponyo.codec import decode_image
+from ponyo.codec import decode_image, inspect_file
 from ponyo.comparisons import compress_and_compare
+from ponyo.learned import FourNeighborPredictor
 
 
 def test_comparison_writes_outputs_and_uses_raw_pixel_baseline(tmp_path: Path):
@@ -53,3 +54,31 @@ def test_jpeg_input_is_decoded_before_size_comparison(tmp_path: Path):
     decode_image(ponyo_file.output_path, restored)
     with Image.open(source) as original, Image.open(restored) as decoded:
         assert np.array_equal(np.asarray(original.convert("RGB")), np.asarray(decoded))
+
+
+def test_comparison_uses_installed_image_adaptive_model(tmp_path: Path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    model_dir = home / ".ponyo"
+    model_dir.mkdir(parents=True)
+    model = FourNeighborPredictor(
+        np.zeros((12, 32), dtype=np.int16),
+        np.zeros(32, dtype=np.int32),
+        np.zeros((32, 3), dtype=np.int16),
+        np.zeros(3, dtype=np.int32),
+        training_image_sha256="test-image-hash",
+        training_pixels=64,
+    )
+    (model_dir / "model.json").write_text(
+        json.dumps(model.to_dict()), encoding="utf-8"
+    )
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+    pixels = np.random.default_rng(44).integers(0, 256, (8, 8, 3), dtype=np.uint8)
+    source = tmp_path / "source.png"
+    Image.fromarray(pixels).save(source)
+    results = compress_and_compare(source, tmp_path / "model-results")
+    ponyo_row = next(row for row in results if row.method == "Ponyo")
+    packed = Path(ponyo_row.output_path)
+
+    assert "Image-trained four-neighbour ML predictor" in ponyo_row.detail
+    assert inspect_file(packed)["header"]["coding_mode"] == "checkerboard-4n"
