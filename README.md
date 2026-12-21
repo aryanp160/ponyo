@@ -105,11 +105,12 @@ arithmetic and is verified by the pixel SHA-256 digest.
 
 To train on the exact camera frame created by the local website, use that
 session's `camera_frame.png` file under `$HOME/.ponyo/web-results/<session-id>/`.
-After copying the model to `~/.ponyo/model.json`, the next comparison will
-load it automatically. The comparison still reports the same raw-pixel
-reference. The trained model is selected only when its complete encoded
-candidate is smaller than the regular predictive candidate; supplying
-`--model` explicitly forces use of that model for experiments.
+After copying the model to `~/.ponyo/model.json`, the next desktop or browser
+comparison loads and explicitly tests that model, even when its output is
+larger than the baseline. This makes the image-adaptive result visible rather
+than silently falling back to the older predictor. Direct encoder calls can
+still compare candidates and prefer the smaller complete bitstream. The
+comparison continues to use the same raw-pixel reference.
 
 Training on one image is not automatically better compression. The model adds
 header bytes and may overfit; compare the final `.ponyo` file size and time

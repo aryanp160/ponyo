@@ -159,13 +159,15 @@ def compress_and_compare(
         try:
             detail = ""
             if method == "Ponyo":
-                stats = encode_image(canonical_source, target)
+                installed_model = Path.home() / ".ponyo" / "model.json"
+                model_path = installed_model if installed_model.is_file() else None
+                stats = encode_image(canonical_source, target, model_path=model_path)
                 coding_mode = stats.get("coding_mode", "predictive")
                 entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
                 if coding_mode == "palette":
                     detail = f"Lossless palette-index coding; {entropy}"
                 elif coding_mode == "checkerboard-4n":
-                    detail = f"Single-image four-neighbour ML predictor; {entropy}"
+                    detail = f"Image-trained four-neighbour ML predictor; {entropy}"
                 elif stats.get("learned_model"):
                     detail = f"Legacy trained predictor; {entropy}"
                 else:
