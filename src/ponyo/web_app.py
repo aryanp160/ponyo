@@ -154,7 +154,7 @@ async def _run_training_and_comparison(
             message="Image training and codec comparison complete.",
             result=result,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - return every background-job failure to the browser.
         job.update(
             status="failed",
             stage="failed",

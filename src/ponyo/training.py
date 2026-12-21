@@ -70,7 +70,6 @@ def _make_training_batch(
 def _export_quantised(
     model: object, image_sha256: str, training_pixels: int
 ) -> dict[str, object]:
-    import torch
     from torch import nn
 
     linear = [layer for layer in model.layers if isinstance(layer, nn.Linear)]
