@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, QUrl, Signal, Qt
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QPushButton,
     QProgressBar,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -57,7 +57,7 @@ class DropArea(QFrame):
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
-    def dragEnterEvent(self, event) -> None:  # noqa: N802
+    def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
@@ -88,7 +88,7 @@ class CompressionWorker(QObject):
                 self.source, self.output_dir, progress=self.progress.emit
             )
             self.finished.emit(results)
-        except Exception as exc:  # surface user-facing file / codec errors
+        except Exception as exc:  # noqa: BLE001 - surface unexpected worker failures in the UI
             self.failed.emit(str(exc))
 
 
