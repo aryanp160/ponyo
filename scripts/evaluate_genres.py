@@ -205,7 +205,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.limit_per_genre is not None and args.limit_per_genre < 1:
         parser.error("--limit-per-genre must be at least 1")
-    image_rows, summary_rows = evaluate_dataset(
+    image_rows, _summary_rows = evaluate_dataset(
         args.dataset, args.output, args.limit_per_genre
     )
     print(
