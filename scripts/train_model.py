@@ -1,12 +1,13 @@
-"""Train and export Ponyo's deterministic causal RGB predictor.
+"""Train Ponyo's four-neighbour predictor on every pixel of one image.
 
-Example:
-  python scripts/train_model.py ./data/DIV2K_train_HR --epochs 20
-  # Copy artifacts/model.json to ~/.ponyo/model.json to make the GUI use it.
+This is intentionally image-adaptive training, not a general-purpose model
+trained on a folder of images. Example:
+    python scripts/train_model.py path/to/captured-frame.png --epochs 10 --device auto
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import sys
@@ -16,66 +17,22 @@ import numpy as np
 import torch
 from PIL import Image
 from torch import nn
-from torch.utils.data import DataLoader, Dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ponyo.learned import MODEL_VERSION
+from ponyo.checkerboard import NEUTRAL_CONTEXT, context_offsets
+from ponyo.learned import FOUR_NEIGHBOR_MODEL_VERSION
 from ponyo.transforms import ycocg_r_forward
 
-IMAGE_EXTENSIONS = {".png", ".bmp", ".webp", ".tif", ".tiff", ".jpg", ".jpeg"}
 
+class FourNeighborNet(nn.Module):
+    """Small model trained on four 3-channel neighbour pixels."""
 
-def normalise(values: np.ndarray) -> np.ndarray:
-    values = values.astype(np.float32)
-    values[..., 0::3] = (values[..., 0::3] - 128.0) / 127.0
-    values[..., 1::3] /= 255.0
-    values[..., 2::3] /= 255.0
-    return values
-
-
-class CausalPatchDataset(Dataset[tuple[torch.Tensor, torch.Tensor]]):
-    def __init__(self, files: list[Path], patch_size: int, samples: int) -> None:
-        self.files = files
-        self.patch_size = patch_size
-        self.samples = samples
-
-    def __len__(self) -> int:
-        return self.samples
-
-    def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
-        del index
-        path = random.choice(self.files)
-        with Image.open(path) as image:
-            image = image.convert("RGB")
-            if image.width < self.patch_size or image.height < self.patch_size:
-                image = image.resize(
-                    (max(self.patch_size, image.width), max(self.patch_size, image.height)),
-                    Image.Resampling.BICUBIC,
-                )
-            x0 = random.randint(0, image.width - self.patch_size)
-            y0 = random.randint(0, image.height - self.patch_size)
-            patch = np.asarray(
-                image.crop((x0, y0, x0 + self.patch_size, y0 + self.patch_size)),
-                dtype=np.uint8,
-            )
-        transformed = ycocg_r_forward(patch.astype(np.int32))
-        left = transformed[1:, :-1]
-        up = transformed[:-1, 1:]
-        upper_left = transformed[:-1, :-1]
-        target = transformed[1:, 1:]
-        features = np.concatenate((left, up, upper_left), axis=-1)
-        features = normalise(features).reshape(-1, 9)
-        targets = normalise(target).reshape(-1, 3)
-        return torch.from_numpy(features), torch.from_numpy(targets)
-
-
-class PredictorNet(nn.Module):
     def __init__(self) -> None:
         super().__init__()
         self.layers = nn.Sequential(
-            nn.Linear(9, 32),
+            nn.Linear(12, 32),
             nn.ReLU(),
             nn.Linear(32, 3),
         )
@@ -98,9 +55,67 @@ def choose_device(requested: str) -> torch.device:
     return torch.device("cpu")
 
 
-def export_quantised(model: PredictorNet) -> dict[str, object]:
+def _normalise_contexts(values: np.ndarray) -> np.ndarray:
+    result = values.astype(np.float32)
+    result[..., 0] = (result[..., 0] - 128.0) / 127.0
+    result[..., 1] /= 255.0
+    result[..., 2] /= 255.0
+    return result.reshape(-1, 12)
+
+
+def _normalise_targets(values: np.ndarray) -> np.ndarray:
+    result = values.astype(np.float32)
+    result[..., 0] = (result[..., 0] - 128.0) / 127.0
+    result[..., 1] /= 255.0
+    result[..., 2] /= 255.0
+    return result
+
+
+def make_training_batch(
+    transformed: np.ndarray, flat_indices: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build exactly the contexts the decoder will have for each pixel."""
+    height, width, _ = transformed.shape
+    ys = flat_indices // width
+    xs = flat_indices % width
+    parity = (ys + xs) & 1
+    contexts = np.empty((len(flat_indices), 4, 3), dtype=np.int32)
+    neutral = np.asarray(NEUTRAL_CONTEXT, dtype=np.int32)
+
+    seed_offsets = context_offsets(0)
+    four_offsets = context_offsets(1)
+    for neighbour_index in range(4):
+        seed_dy, seed_dx = seed_offsets[neighbour_index]
+        four_dy, four_dx = four_offsets[neighbour_index]
+        dy = np.where(parity == 0, seed_dy, four_dy)
+        dx = np.where(parity == 0, seed_dx, four_dx)
+        source_y = ys + dy
+        source_x = xs + dx
+        valid = (
+            (source_y >= 0)
+            & (source_y < height)
+            & (source_x >= 0)
+            & (source_x < width)
+        )
+        contexts[:, neighbour_index, :] = neutral
+        contexts[valid, neighbour_index, :] = transformed[
+            source_y[valid], source_x[valid], :3
+        ]
+
+    targets = transformed[ys, xs, :3]
+    return _normalise_contexts(contexts), _normalise_targets(targets)
+
+
+def export_quantised(
+    model: FourNeighborNet, image_sha256: str, training_pixels: int
+) -> dict[str, object]:
     linear = [layer for layer in model.layers if isinstance(layer, nn.Linear)]
-    result: dict[str, object] = {"format": MODEL_VERSION}
+    result: dict[str, object] = {
+        "format": FOUR_NEIGHBOR_MODEL_VERSION,
+        "training_method": "single-image-all-pixels-checkerboard-four-neighbour",
+        "training_image_sha256": image_sha256,
+        "training_pixels": training_pixels,
+    }
     names = ("w1_q8_8", "b1_q8_8", "w2_q8_8", "b2_q8_8")
     for index, layer in enumerate(linear):
         weights = np.rint(layer.weight.detach().cpu().numpy().T * 256.0)
@@ -112,116 +127,113 @@ def export_quantised(model: PredictorNet) -> dict[str, object]:
     return result
 
 
-def evaluate(
-    model: PredictorNet, loader: DataLoader, device: torch.device, limit: int = 20
-) -> float:
-    model.eval()
-    total = 0.0
-    count = 0
-    with torch.no_grad():
-        for features, targets in loader:
-            x = features.flatten(0, 1).to(device)
-            y = targets.flatten(0, 1).to(device)
-            total += float(nn.functional.mse_loss(model(x), y).item())
-            count += 1
-            if count >= limit:
-                break
-    return total / max(1, count)
+def load_training_image(path: Path) -> tuple[np.ndarray, str]:
+    if not path.is_file():
+        raise SystemExit(f"Training input must be one image file, not a folder: {path}")
+    try:
+        with Image.open(path) as image:
+            if getattr(image, "n_frames", 1) != 1:
+                raise SystemExit("Animated images are not supported; choose one still frame.")
+            pixels = np.asarray(image.convert("RGB"), dtype=np.uint8).copy()
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"Could not read training image: {exc}") from exc
+    digest = hashlib.sha256(pixels.tobytes()).hexdigest()
+    return pixels, digest
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train Ponyo's lossless causal predictor")
-    parser.add_argument("dataset", type=Path, help="Folder containing training images")
-    parser.add_argument("--epochs", type=int, default=20)
-    parser.add_argument("--batch-size", type=int, default=4, help="Patches per batch")
-    parser.add_argument("--patch-size", type=int, default=64)
-    parser.add_argument("--samples-per-epoch", type=int, default=256)
+    parser = argparse.ArgumentParser(
+        description="Train one image-adaptive Ponyo model using every pixel of one image."
+    )
+    parser.add_argument("image", type=Path, help="One captured/uploaded image file (not a folder)")
+    parser.add_argument("--epochs", type=int, default=10)
+    parser.add_argument("--batch-size", type=int, default=8192)
     parser.add_argument("--learning-rate", type=float, default=0.001)
     parser.add_argument("--seed", type=int, default=17)
     parser.add_argument("--device", choices=("auto", "mps", "cuda", "cpu"), default="auto")
     parser.add_argument("--output", type=Path, default=Path("artifacts/model.json"))
     parser.add_argument("--checkpoint", type=Path, default=Path("artifacts/model.pt"))
+    parser.add_argument(
+        "--max-pixels",
+        type=int,
+        default=10_000_000,
+        help="Safety limit; every pixel is used when the image is within this limit.",
+    )
     args = parser.parse_args()
 
-    if args.epochs < 1 or args.batch_size < 1 or args.patch_size < 8:
-        raise SystemExit("epochs/batch size must be positive and patch size must be >= 8")
-    files = sorted(
-        path for path in args.dataset.rglob("*")
-        if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
-    )
-    if len(files) < 2:
-        raise SystemExit("Provide at least two images so training and validation stay separate.")
-
+    if args.epochs < 1 or args.batch_size < 1 or args.max_pixels < 1:
+        raise SystemExit("epochs, batch size, and max pixels must be positive.")
     random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-    shuffled = files.copy()
-    random.shuffle(shuffled)
-    validation_count = max(1, round(len(shuffled) * 0.1))
-    validation_files = shuffled[:validation_count]
-    training_files = shuffled[validation_count:]
+
+    pixels, image_sha256 = load_training_image(args.image)
+    height, width, _ = pixels.shape
+    total_pixels = height * width
+    if total_pixels > args.max_pixels:
+        raise SystemExit(
+            f"Image has {total_pixels:,} pixels, above --max-pixels={args.max_pixels:,}. "
+            "Increase the limit to train on every pixel; no pixels are silently sampled."
+        )
+
+    transformed = ycocg_r_forward(pixels.astype(np.int32))
     device = choose_device(args.device)
-    print(f"Device: {device}; train images: {len(training_files)}; validation images: {len(validation_files)}")
-
-    train_data = CausalPatchDataset(training_files, args.patch_size, args.samples_per_epoch)
-    val_data = CausalPatchDataset(
-        validation_files, args.patch_size, max(16, args.samples_per_epoch // 8)
-    )
-    train_loader = DataLoader(train_data, batch_size=args.batch_size, shuffle=True, num_workers=0)
-    val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=False, num_workers=0)
-
-    model = PredictorNet().to(device)
+    model = FourNeighborNet().to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate)
-    best_validation = float("inf")
-    best_state: dict[str, torch.Tensor] | None = None
+    generator = np.random.default_rng(args.seed)
+
+    print(f"Image: {args.image}")
+    print(f"Dimensions: {width} x {height} RGB ({total_pixels:,} training pixels)")
+    print("Context: four causal neighbours, with a checkerboard two-pass scan")
+    print(f"Device: {device}; epochs: {args.epochs}; batch size: {args.batch_size}")
 
     for epoch in range(args.epochs):
         model.train()
-        running = 0.0
-        steps = 0
-        for features, targets in train_loader:
-            x = features.flatten(0, 1).to(device)
-            y = targets.flatten(0, 1).to(device)
-            prediction = model(x)
-            loss = nn.functional.mse_loss(prediction, y)
+        order = generator.permutation(total_pixels)
+        total_loss = 0.0
+        seen = 0
+        for start in range(0, total_pixels, args.batch_size):
+            indices = order[start : start + args.batch_size]
+            feature_array, target_array = make_training_batch(transformed, indices)
+            features = torch.from_numpy(feature_array).to(device)
+            targets = torch.from_numpy(target_array).to(device)
+
+            prediction = model(features)
+            loss = nn.functional.mse_loss(prediction, targets)
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
-            running += float(loss.detach().item())
-            steps += 1
-        validation = evaluate(model, val_loader, device)
-        training = running / max(1, steps)
-        print(
-            f"epoch {epoch + 1:03d}/{args.epochs} "
-            f"train_mse={training:.7f} validation_mse={validation:.7f}"
-        )
-        if validation < best_validation:
-            best_validation = validation
-            best_state = {key: value.detach().cpu().clone() for key, value in model.state_dict().items()}
 
-    if best_state is None:
-        raise RuntimeError("training did not produce a model")
-    model.load_state_dict(best_state)
+            batch_count = len(indices)
+            total_loss += float(loss.detach().item()) * batch_count
+            seen += batch_count
+
+        print(
+            f"epoch {epoch + 1:02d}/{args.epochs} "
+            f"all_pixel_train_mse={total_loss / max(1, seen):.8f} "
+            f"pixels_seen={seen:,}"
+        )
+
+    model.eval()
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
-        json.dumps(export_quantised(model), separators=(",", ":")),
-        encoding="utf-8",
-    )
+    exported = export_quantised(model, image_sha256, total_pixels)
+    args.output.write_text(json.dumps(exported, separators=(",", ":")), encoding="utf-8")
     args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
             "state_dict": model.state_dict(),
+            "image_sha256": image_sha256,
+            "training_pixels": total_pixels,
+            "epochs": args.epochs,
             "seed": args.seed,
-            "training_images": len(training_files),
-            "validation_images": len(validation_files),
-            "validation_mse": best_validation,
         },
         args.checkpoint,
     )
-    print(f"Quantised decoder-ready model: {args.output}")
+    print(f"Single-image model: {args.output}")
     print(f"Training checkpoint: {args.checkpoint}")
-    print("To enable it in Ponyo: mkdir -p ~/.ponyo && cp "
-          f"{args.output.resolve()} ~/.ponyo/model.json")
+    print("Install for Ponyo with:")
+    print('  New-Item -ItemType Directory -Force "$HOME\\.ponyo" | Out-Null')
+    print(f'  Copy-Item "{args.output.resolve()}" "$HOME\\.ponyo\\model.json" -Force')
 
 
 if __name__ == "__main__":
