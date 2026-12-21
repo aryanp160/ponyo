@@ -365,6 +365,10 @@
           tr.innerHTML =
             '<td><span class="method">' + escapeText(row.method) + '</span>' +
               (isWinner ? '<span class="smallest">SMALLEST LOSSLESS</span>' : '') +
+              (row.method === "Ponyo" && row.status === "ok" && row.detail.includes("webp-lossless-backend")
+                ? '<div class="muted" style="font-size:10px;margin-top:3px">libwebp compatibility backend · WebP bitstream</div>' : '') +
+              (row.method === "Ponyo" && row.status === "ok" && !row.detail.includes("webp-lossless-backend")
+                ? '<div class="muted" style="font-size:10px;margin-top:3px">Native Ponyo encoder</div>' : '') +
               (row.status !== "ok" && row.detail ? '<div class="muted" style="font-size:10px;margin-top:3px">' + escapeText(row.detail) + '</div>' : '') +
             '</td>' +
             '<td><span class="' + kindClass + '">' + escapeText(row.kind) + '</span></td>' +
