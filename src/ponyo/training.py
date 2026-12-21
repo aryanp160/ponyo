@@ -102,10 +102,16 @@ def _choose_device(torch: object, requested: str):
 
 
 def _fake_quant_q8_8(torch, values, low: float, high: float):
-    """Straight-through Q8.8 quantizer used during training."""
+    """Straight-through rounded Q8.8 quantizer for inputs and model parameters."""
     clipped = torch.clamp(values, low, high)
     quantised = torch.round(clipped * 256.0) / 256.0
     return clipped + (quantised - clipped).detach()
+
+
+def _fake_quant_floor_q8_8(torch, values):
+    """Match the decoder's arithmetic right-shift (floor) after a fixed-point dot."""
+    quantised = torch.floor(values * 256.0) / 256.0
+    return values + (quantised - values).detach()
 
 
 def train_single_image_model(
@@ -210,10 +216,15 @@ def train_single_image_model(
             b1 = _fake_quant_q8_8(torch, first.bias, -8_388_608.0, 8_388_607.0)
             w2 = _fake_quant_q8_8(torch, second.weight, -128.0, 127.996)
             b2 = _fake_quant_q8_8(torch, second.bias, -8_388_608.0, 8_388_607.0)
-            hidden = nn.functional.linear(input_q, w1, b1)
-            hidden = _fake_quant_q8_8(torch, nn.functional.relu(hidden), 0.0, 32.0)
-            prediction = nn.functional.linear(hidden, w2, b2)
-            prediction = torch.clamp(prediction, -8.0, 8.0)
+            # Integer inference floors each fixed-point dot product via >> 8,
+            # then adds its quantized bias. Emulate those exact decoder steps.
+            hidden_dot = nn.functional.linear(input_q, w1, None)
+            hidden_dot = _fake_quant_floor_q8_8(torch, hidden_dot)
+            hidden = torch.clamp(nn.functional.relu(hidden_dot + b1), 0.0, 32.0)
+
+            output_dot = nn.functional.linear(hidden, w2, None)
+            output_dot = _fake_quant_floor_q8_8(torch, output_dot)
+            prediction = torch.clamp(output_dot + b2, -8.0, 8.0)
 
             # Approximate the bit cost of signed residuals instead of minimizing
             # pixel MSE alone. Smooth-L1 is a small stabilizer, not the objective.
