@@ -21,7 +21,7 @@ from torch.utils.data import DataLoader, Dataset
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from ponyo.learned import MODEL_VERSION  # noqa: E402
+from ponyo.learned import MODEL_VERSION
 from ponyo.transforms import ycocg_r_forward  # noqa: E402
 
 IMAGE_EXTENSIONS = {".png", ".bmp", ".webp", ".tif", ".tiff", ".jpg", ".jpeg"}
