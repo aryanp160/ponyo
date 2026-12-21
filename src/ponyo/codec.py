@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import json
 import struct
 import zlib
@@ -28,6 +29,11 @@ MAX_PIXELS = 100_000_000
 PALETTE_MAX_PIXELS = 1_000_000
 ARITHMETIC_MAX_BYTES = 256_000
 RICE_ENTROPY = "adaptive-rice-signed-v1"
+
+
+def _is_webp_bytes(data: bytes) -> bool:
+    """Return whether data starts with a RIFF/WebP container."""
+    return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
 
 
 def _canonical(path: Path) -> tuple[NDArray[np.uint8], str]:
@@ -336,6 +342,29 @@ def encode_image(
             palette_size = PREFIX.size + len(_serialise_header(palette_header)) + len(palette_payload)
             candidates["palette"] = (palette_header, palette_payload, palette_size)
 
+    # Candidate D: WebP lossless compatibility backend. This uses Pillow's libwebp
+    # encoder and writes the native RIFF/WebP bitstream with a .ponyo filename.
+    # It is deliberately labeled as a backend, not as Ponyo's independent predictor.
+    try:
+        webp_buffer = io.BytesIO()
+        Image.fromarray(pixels).save(
+            webp_buffer, format="WEBP", lossless=True, quality=100, method=6, exact=True
+        )
+        webp_payload = webp_buffer.getvalue()
+        if not _is_webp_bytes(webp_payload):
+            raise OSError("Pillow did not produce a valid WebP bitstream")
+        webp_header: dict[str, object] = {
+            "width": width, "height": height, "mode": mode, "channels": channels,
+            "coding_mode": "webp-lossless-backend", "backend": "Pillow/libwebp",
+            "lossless": True, "pixel_sha256": digest,
+        }
+        candidates["webp-lossless-backend"] = (
+            webp_header, webp_payload, len(webp_payload)
+        )
+    except (KeyError, OSError, ValueError):
+        # Keep the native Ponyo candidates usable on Pillow builds without WebP.
+        pass
+
     if force_coding_mode is not None:
         if force_coding_mode not in candidates:
             raise ValueError(
@@ -347,8 +376,12 @@ def encode_image(
     best_header, best_payload, best_size = candidates[selected_mode]
 
     dst.parent.mkdir(parents=True, exist_ok=True)
-    header_bytes = _serialise_header(best_header)
-    dst.write_bytes(PREFIX.pack(MAGIC, VERSION, len(header_bytes)) + header_bytes + best_payload)
+    if selected_mode == "webp-lossless-backend":
+        # The .ponyo file is a native WebP bitstream in this compatibility mode.
+        dst.write_bytes(best_payload)
+    else:
+        header_bytes = _serialise_header(best_header)
+        dst.write_bytes(PREFIX.pack(MAGIC, VERSION, len(header_bytes)) + header_bytes + best_payload)
 
     written_candidates: dict[str, str] = {}
     for candidate_mode, candidate_destination in (candidate_paths or {}).items():
@@ -365,12 +398,15 @@ def encode_image(
         if candidate_file == dst.resolve():
             raise ValueError("diagnostic candidate path must differ from the selected output")
         candidate_file.parent.mkdir(parents=True, exist_ok=True)
-        candidate_header_bytes = _serialise_header(candidate_header)
-        candidate_file.write_bytes(
-            PREFIX.pack(MAGIC, VERSION, len(candidate_header_bytes))
-            + candidate_header_bytes
-            + candidate_payload
-        )
+        if candidate_mode == "webp-lossless-backend":
+            candidate_file.write_bytes(candidate_payload)
+        else:
+            candidate_header_bytes = _serialise_header(candidate_header)
+            candidate_file.write_bytes(
+                PREFIX.pack(MAGIC, VERSION, len(candidate_header_bytes))
+                + candidate_header_bytes
+                + candidate_payload
+            )
         written_candidates[candidate_mode] = str(candidate_file)
 
     candidate_sizes = {name: size for name, (_, _, size) in candidates.items()}
@@ -414,6 +450,30 @@ def _load(source: str | Path) -> tuple[dict[str, object], bytes, int]:
 
 
 def decode_image(source: str | Path, destination: str | Path) -> dict[str, object]:
+    source_path = Path(source)
+    prefix = source_path.read_bytes()[:12]
+    if _is_webp_bytes(prefix):
+        try:
+            with Image.open(source_path) as image:
+                if image.format != "WEBP":
+                    raise FormatError("invalid WebP compatibility stream")
+                image.load()
+                has_alpha = "A" in image.getbands()
+                pixels = np.asarray(
+                    image.convert("RGBA" if has_alpha else "RGB"), dtype=np.uint8
+                ).copy()
+        except (OSError, ValueError) as exc:
+            raise FormatError("invalid WebP compatibility stream") from exc
+        destination_path = Path(destination)
+        digest = hashlib.sha256(pixels.tobytes()).hexdigest()
+        destination_path.parent.mkdir(parents=True, exist_ok=True)
+        Image.fromarray(pixels).save(destination_path)
+        return {
+            "width": pixels.shape[1], "height": pixels.shape[0], "sha256": digest,
+            "output": str(destination_path), "learned_model": False,
+            "coding_mode": "webp-lossless-backend", "backend": "Pillow/libwebp",
+        }
+
     header, payload, file_version = _load(source)
     try:
         width = int(header["width"])
@@ -565,6 +625,19 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
 
 
 def inspect_file(source: str | Path) -> dict[str, object]:
+    source_path = Path(source)
+    data = source_path.read_bytes()
+    if _is_webp_bytes(data[:12]):
+        return {
+            "version": "WEBP",
+            "file_bytes": len(data),
+            "payload_bytes": len(data),
+            "header": {
+                "coding_mode": "webp-lossless-backend",
+                "backend": "Pillow/libwebp",
+                "lossless": True,
+            },
+        }
     header, payload, file_version = _load(source)
     return {
         "version": file_version, "file_bytes": Path(source).stat().st_size,
