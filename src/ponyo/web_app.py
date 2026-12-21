@@ -7,6 +7,7 @@ import re
 import uuid
 from importlib.resources import files as package_files
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
@@ -59,7 +60,7 @@ async def health() -> dict[str, str]:
 
 
 @app.post("/api/compare")
-async def compare(file: UploadFile = File(...)) -> dict[str, object]:
+async def compare(file: Annotated[UploadFile, File()]) -> dict[str, object]:
     if file.content_type and not file.content_type.startswith("image/"):
         raise HTTPException(status_code=415, detail="Upload an image frame.")
     data = await file.read(MAX_UPLOAD_BYTES + 1)
