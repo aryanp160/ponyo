@@ -168,9 +168,39 @@ ponyo inspect output.ponyo
 ponyo benchmark ./images --output results.csv
 ```
 
+## Hybrid codec v3
+
+Version 3 keeps the learned causal predictor and adds two alternative lossless
+coding paths. Ponyo evaluates the complete encoded candidates and stores the
+smaller one:
+
+- **Predictive path:** reversible YCoCg-R plus the existing optional trained
+  9-32-3 integer MLP predictor. The residual stream is encoded with whichever
+  is smaller: Ponyo's adaptive arithmetic coder or DEFLATE.
+- **Palette path:** for images up to one million pixels with at most 256
+  distinct RGB/RGBA colours, pixels are represented as 8-bit palette indexes.
+  This candidate is selected only when its complete file (including metadata)
+  is smaller than the predictive candidate.
+- **DEFLATE:** uses LZ77-style backward references and Huffman coding through
+  Python's native zlib implementation. This borrows general techniques also
+  found in lossless image codecs; it is not an implementation of WebP's VP8L
+  bitstream or colour-cache format.
+
+The trained predictor still runs in the predictive candidate and its fixed-point
+weights are embedded when that candidate wins. Palette mode is deliberately
+non-ML because exact palette indexes are more efficient for low-colour images.
+All modes are lossless and verified by the stored SHA-256 pixel digest. Ponyo
+continues to read version 1 and 2 files; new files use version 3.
+
+The benchmark reference remains the same: width × height × channels bytes for
+the original decoded RGB/RGBA pixel buffer. Do not change the baseline to an
+already-compressed JPEG/PNG input. These additions are expected to improve
+Ponyo's own encoding on some image classes, but they are not evidence that
+Ponyo beats WebP; that must be established with held-out benchmarks.
+
 ## Format and integrity
 
-The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, adaptive arithmetic-coded residuals, embedded learned-model weights when used, and a SHA-256 digest of the original pixel array. The decoder verifies the digest after reconstruction.
+The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with arithmetic coding or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
 
 ## Development
 

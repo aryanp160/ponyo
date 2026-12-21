@@ -1,9 +1,11 @@
 """High-level Ponyo encoder and decoder."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import struct
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -17,11 +19,13 @@ from .predict import build_residuals, reconstruct
 from .transforms import inverse_pixels, transform_pixels
 
 MAGIC = b"PONY"
-VERSION = 2
-SUPPORTED_VERSIONS = {1, 2}
+VERSION = 3
+SUPPORTED_VERSIONS = {1, 2, 3}
 PREFIX = struct.Struct(">4sBI")
 MAX_HEADER = 1 << 20
 MAX_PIXELS = 100_000_000
+PALETTE_MAX_PIXELS = 1_000_000
+ARITHMETIC_MAX_BYTES = 256_000
 
 
 def _canonical(path: Path) -> tuple[NDArray[np.uint8], str]:
@@ -68,6 +72,66 @@ def _resolve_model(model_path: str | Path | None) -> LearnedPredictor | None:
     return load_default_model()
 
 
+def _encode_stream(stream: bytes) -> tuple[bytes, str]:
+    """Choose between Ponyo arithmetic coding and DEFLATE.
+
+    DEFLATE combines LZ77-style backward references and Huffman coding.
+    For larger streams, skip the pure-Python arithmetic candidate to avoid
+    a severe runtime penalty; zlib's implementation is native.
+    """
+    best_payload = zlib.compress(stream, level=9)
+    best_name = "zlib-deflate-v1"
+    if len(stream) <= ARITHMETIC_MAX_BYTES:
+        arithmetic_payload = encode_bytes(stream)
+        if len(arithmetic_payload) < len(best_payload):
+            best_payload = arithmetic_payload
+            best_name = "adaptive-arithmetic-32-v1"
+    return best_payload, best_name
+
+
+def _decode_stream(payload: bytes, expected_size: int, entropy: str) -> bytes:
+    if expected_size < 0:
+        raise FormatError("invalid decoded stream length")
+    if entropy == "adaptive-arithmetic-32-v1":
+        try:
+            return decode_bytes(payload, expected_size)
+        except Exception as exc:
+            raise FormatError("arithmetic decoding failed") from exc
+    if entropy == "zlib-deflate-v1":
+        try:
+            decoder = zlib.decompressobj()
+            stream = decoder.decompress(payload, expected_size + 1)
+            if len(stream) > expected_size or decoder.unconsumed_tail:
+                raise FormatError("DEFLATE stream expands beyond its declared size")
+            stream += decoder.flush()
+        except zlib.error as exc:
+            raise FormatError("DEFLATE decoding failed") from exc
+        if len(stream) != expected_size or not decoder.eof or decoder.unused_data:
+            raise FormatError("DEFLATE stream length or termination mismatch")
+        return stream
+    raise FormatError("unsupported entropy coding method")
+
+
+def _serialise_header(header: dict[str, object]) -> bytes:
+    header_bytes = json.dumps(
+        header, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    if len(header_bytes) > MAX_HEADER:
+        raise ValueError("header too large")
+    return header_bytes
+
+
+def _save_pixels(
+    pixels: NDArray[np.uint8], digest_expected: str, destination: Path
+) -> str:
+    digest = hashlib.sha256(pixels.tobytes()).hexdigest()
+    if digest != digest_expected:
+        raise IntegrityError("pixel SHA-256 mismatch")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(pixels).save(destination)
+    return digest
+
+
 def encode_image(
     source: str | Path,
     destination: str | Path,
@@ -79,42 +143,89 @@ def encode_image(
     if height * width > MAX_PIXELS:
         raise ValueError("image exceeds pixel limit")
 
+    digest = hashlib.sha256(pixels.tobytes()).hexdigest()
     model = _resolve_model(model_path)
+
+    # Candidate A: existing causal predictor, optionally using the trained MLP.
     transformed, transform = transform_pixels(pixels)
     residuals, modes = build_residuals(transformed, model=model)
     raw_values = b"".join(_varint(int(value)) for value in residuals.ravel())
-    stream = raw_values + modes.tobytes()
-    payload = encode_bytes(stream)
-    digest = hashlib.sha256(pixels.tobytes()).hexdigest()
-    header: dict[str, object] = {
+    predictive_stream = raw_values + modes.tobytes()
+    predictive_payload, predictive_entropy = _encode_stream(predictive_stream)
+    predictive_header: dict[str, object] = {
         "width": width,
         "height": height,
         "mode": mode,
         "channels": channels,
         "transform": transform,
+        "coding_mode": "predictive",
         "predictor": "learned-causal-mlp-v2" if model is not None else "adaptive-causal-v2",
         "samples": height * width * channels,
         "value_bytes": len(raw_values),
-        "raw_bytes": len(stream),
+        "raw_bytes": len(predictive_stream),
         "pixel_sha256": digest,
-        "entropy": "adaptive-arithmetic-32-v1",
+        "entropy": predictive_entropy,
         "learned_model": model.to_dict() if model is not None else None,
     }
-    header_bytes = json.dumps(header, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    if len(header_bytes) > MAX_HEADER:
-        raise ValueError("header too large")
+    predictive_size = (
+        PREFIX.size
+        + len(_serialise_header(predictive_header))
+        + len(predictive_payload)
+    )
+
+    # Candidate B: exact palette indexing for images with at most 256 colours.
+    best_header = predictive_header
+    best_payload = predictive_payload
+    best_size = predictive_size
+    coding_mode = "predictive"
+    if model_path is None and height * width <= PALETTE_MAX_PIXELS:
+        flat_pixels = pixels.reshape(-1, channels)
+        palette, inverse = np.unique(flat_pixels, axis=0, return_inverse=True)
+        if 1 <= len(palette) <= 256:
+            index_stream = inverse.astype(np.uint8, copy=False).tobytes()
+            palette_payload, palette_entropy = _encode_stream(index_stream)
+            palette_header: dict[str, object] = {
+                "width": width,
+                "height": height,
+                "mode": mode,
+                "channels": channels,
+                "coding_mode": "palette",
+                "raw_bytes": len(index_stream),
+                "pixel_sha256": digest,
+                "entropy": palette_entropy,
+                "palette_b64": base64.b64encode(
+                    palette.astype(np.uint8).tobytes()
+                ).decode("ascii"),
+            }
+            palette_size = (
+                PREFIX.size
+                + len(_serialise_header(palette_header))
+                + len(palette_payload)
+            )
+            if palette_size < best_size:
+                best_header = palette_header
+                best_payload = palette_payload
+                best_size = palette_size
+                coding_mode = "palette"
+
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(PREFIX.pack(MAGIC, VERSION, len(header_bytes)) + header_bytes + payload)
+    header_bytes = _serialise_header(best_header)
+    dst.write_bytes(
+        PREFIX.pack(MAGIC, VERSION, len(header_bytes))
+        + header_bytes
+        + best_payload
+    )
     return {
         "width": width,
         "height": height,
         "input_bytes": src.stat().st_size,
-        "output_bytes": dst.stat().st_size,
-        "bits_per_pixel": dst.stat().st_size * 8 / (width * height),
+        "output_bytes": best_size,
+        "bits_per_pixel": best_size * 8 / (width * height),
         "sha256": digest,
-        "learned_model": model is not None,
+        "learned_model": model is not None and coding_mode == "predictive",
+        "coding_mode": coding_mode,
+        "entropy": best_header["entropy"],
     }
-
 
 def _load(source: str | Path) -> tuple[dict[str, object], bytes, int]:
     data = Path(source).read_bytes()
@@ -142,20 +253,76 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         width = int(header["width"])
         height = int(header["height"])
         channels = int(header["channels"])
-        count = int(header["samples"])
-        value_bytes = int(header["value_bytes"])
-        raw_bytes = int(header["raw_bytes"])
         if (
             width <= 0
             or height <= 0
             or width * height > MAX_PIXELS
             or channels not in (3, 4)
-            or count != width * height * channels
+            or header["mode"] != ("RGB" if channels == 3 else "RGBA")
         ):
             raise ValueError
-        if not 0 <= value_bytes <= raw_bytes <= count * 11:
+        raw_bytes = int(header["raw_bytes"])
+        if raw_bytes < 0:
             raise ValueError
-        if header["mode"] != ("RGB" if channels == 3 else "RGBA"):
+    except (KeyError, TypeError, ValueError) as exc:
+        raise FormatError("invalid dimensions or lengths") from exc
+
+    coding_mode = str(header.get("coding_mode", "predictive"))
+    if coding_mode == "palette":
+        if file_version < 3 or raw_bytes != width * height:
+            raise FormatError("invalid palette stream length or file version")
+    elif coding_mode == "predictive":
+        sample_count = width * height * channels
+        if not 0 <= raw_bytes <= min(sample_count * 11, 1_000_000_000):
+            raise FormatError("invalid predictive stream length")
+    else:
+        raise FormatError("unsupported Ponyo coding mode")
+
+    entropy = str(header.get("entropy", "adaptive-arithmetic-32-v1"))
+    stream = (
+        _decode_stream(payload, raw_bytes, entropy)
+        if file_version >= 3
+        else _decode_stream(payload, raw_bytes, "adaptive-arithmetic-32-v1")
+    )
+
+    if coding_mode == "palette":
+        palette_b64 = header.get("palette_b64")
+        if not isinstance(palette_b64, str):
+            raise FormatError("missing palette data")
+        try:
+            palette_bytes = base64.b64decode(palette_b64, validate=True)
+        except (ValueError, base64.binascii.Error) as exc:
+            raise FormatError("invalid palette encoding") from exc
+        if (
+            not 1 <= len(palette_bytes) // channels <= 256
+            or len(palette_bytes) % channels
+        ):
+            raise FormatError("invalid palette length")
+        palette = np.frombuffer(palette_bytes, dtype=np.uint8).reshape((-1, channels))
+        if len(stream) != width * height or (len(stream) and max(stream) >= len(palette)):
+            raise FormatError("invalid palette index stream")
+        indices = np.frombuffer(stream, dtype=np.uint8)
+        pixels = palette[indices].reshape((height, width, channels))
+        destination_path = Path(destination)
+        digest = _save_pixels(
+            pixels, str(header.get("pixel_sha256", "")), destination_path
+        )
+        return {
+            "width": width,
+            "height": height,
+            "sha256": digest,
+            "output": str(destination_path),
+            "learned_model": False,
+            "coding_mode": "palette",
+        }
+
+    try:
+        count = int(header["samples"])
+        value_bytes = int(header["value_bytes"])
+        if (
+            count != width * height * channels
+            or not 0 <= value_bytes <= raw_bytes <= count * 11
+        ):
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
         raise FormatError("invalid dimensions or lengths") from exc
@@ -166,15 +333,11 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise FormatError("invalid embedded learned model") from exc
 
-    try:
-        stream = decode_bytes(payload, raw_bytes)
-    except Exception as exc:
-        raise FormatError("entropy decoding failed") from exc
-    if len(stream) != raw_bytes:
-        raise FormatError("stream length mismatch")
     values = _decode_varints(stream[:value_bytes], count)
     mode_bytes = stream[value_bytes:]
-    if len(mode_bytes) != count or any(value > (4 if file_version >= 2 else 3) for value in mode_bytes):
+    if len(mode_bytes) != count or any(
+        value > (4 if file_version >= 2 else 3) for value in mode_bytes
+    ):
         raise FormatError("bad predictor stream")
     if any(value == 4 for value in mode_bytes) and model is None:
         raise FormatError("learned predictor marker without embedded model")
@@ -189,20 +352,18 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
     except Exception as exc:
         raise FormatError("invalid reconstructed samples") from exc
 
-    digest = hashlib.sha256(pixels.tobytes()).hexdigest()
-    if digest != header.get("pixel_sha256"):
-        raise IntegrityError("pixel SHA-256 mismatch")
     destination_path = Path(destination)
-    destination_path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(pixels).save(destination_path)
+    digest = _save_pixels(
+        pixels, str(header.get("pixel_sha256", "")), destination_path
+    )
     return {
         "width": width,
         "height": height,
         "sha256": digest,
         "output": str(destination_path),
         "learned_model": model is not None,
+        "coding_mode": "predictive",
     }
-
 
 def inspect_file(source: str | Path) -> dict[str, object]:
     header, payload, file_version = _load(source)

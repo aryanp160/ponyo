@@ -160,11 +160,14 @@ def compress_and_compare(
             detail = ""
             if method == "Ponyo":
                 stats = encode_image(canonical_source, target)
-                detail = (
-                    "Trained predictor embedded"
-                    if stats.get("learned_model")
-                    else "Reference predictor"
-                )
+                coding_mode = stats.get("coding_mode", "predictive")
+                entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
+                if coding_mode == "palette":
+                    detail = f"Lossless palette-index coding; {entropy}"
+                elif stats.get("learned_model"):
+                    detail = f"Trained predictor embedded; {entropy}"
+                else:
+                    detail = f"Reference predictor; {entropy}"
             elif method == "PNG optimized":
                 image.save(target, format="PNG", optimize=True, compress_level=9)
                 detail = "Pixel-exact"
