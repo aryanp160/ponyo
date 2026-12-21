@@ -18,10 +18,11 @@ def test_comparison_writes_outputs_and_uses_raw_pixel_baseline(tmp_path: Path):
     results = compress_and_compare(source, output_dir)
     methods = {row.method: row for row in results}
     assert set(methods) == {
-        "Raw pixels", "Ponyo", "PNG optimized", "WebP lossless",
-        "JPEG XL lossless", "JPEG XL distance 1.0", "WebP quality 85",
+        "Raw pixels", "Ponyo", "PNG optimized",
+        "JPEG XL lossless", "JPEG XL distance 1.0",
         "JPEG quality 85", "TIFF LZW",
     }
+    assert not any("WebP" in method for method in methods)
     assert methods["Raw pixels"].output_bytes == pixels.nbytes
     assert methods["Raw pixels"].reduction_percent == 0.0
     assert methods["JPEG XL lossless"].status in {"ok", "unavailable"}

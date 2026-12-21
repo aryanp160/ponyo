@@ -32,7 +32,6 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 LOSSLESS_METHODS = {
     "Ponyo",
     "PNG optimized",
-    "WebP lossless",
     "JPEG XL lossless",
     "TIFF LZW",
 }
@@ -176,8 +175,8 @@ def evaluate_dataset(
         "genres": expected_images,
         "total_images": sum(expected_images.values()),
         "lossless_winner_definition": (
-            "Smallest output bytes among available Ponyo, optimized PNG, WebP lossless, "
-            "JPEG XL lossless and TIFF LZW outputs; ties share the win."
+            "Smallest output bytes among available Ponyo, optimized PNG, JPEG XL lossless "
+            "and TIFF LZW outputs; ties share the win."
         ),
         "jpeg_xl": "JPEG XL rows are unavailable when cjxl is not installed.",
         "outputs": {

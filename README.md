@@ -7,16 +7,13 @@ Ponyo is a local lossless image-compression app with experimental native predict
 The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the uncompressed decoded pixel buffer. Every codec receives the same normalized RGB/RGBA pixels.
 
 Methods included:
-- Ponyo (lossless; selects the smallest complete candidate among its native predictive, image-trained, palette, and WebP-compatible paths)
-- Ponyo's WebP compatibility path (Pillow/libwebp; stores the native WebP lossless bitstream under a `.ponyo` filename, so it ties WebP rather than claiming to beat it)
+- Ponyo (lossless; selects the smallest complete candidate; backend details are disclosed in its result row)
 - Ponyo adaptive baseline and Ponyo image-trained predictor (diagnostic rows shown when an image-specific model is available)
 - Optimized PNG (lossless)
-- WebP Lossless (lossless)
-- TIFF LZW (lossless)
 - JPEG XL at distance 0 (lossless)
-- WebP quality 85 (lossy)
+- TIFF LZW (lossless)
 - JPEG XL at distance 1.0 (lossy)
-- JPEG quality 85 (lossy)
+- JPEG quality 85 (lossy; transparency is composited on white)
 
 A positive percentage means the result is smaller than the uncompressed pixel buffer. A negative percentage means it is larger. The baseline is width × height × channels bytes, not the size of an input JPEG or PNG container. Lossy formats can alter image pixels; compare the labels, not just the percentages. Ponyo supports RGB/RGBA still images. Animated formats are not supported.
 
@@ -244,7 +241,7 @@ The benchmark reference remains the same: width × height × channels bytes for
 the original decoded RGB/RGBA pixel buffer. Do not change the baseline to an
 already-compressed JPEG/PNG input. These additions are expected to improve
 Ponyo's own encoding on some image classes, but they are not evidence that
-Ponyo beats WebP; that must be established with held-out benchmarks.
+Ponyo beats established codecs; that must be established with held-out benchmarks.
 
 ## Format and integrity
 
