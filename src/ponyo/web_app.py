@@ -91,7 +91,7 @@ async def compare(file: UploadFile = File(...)) -> dict[str, object]:
             "detail": row.detail,
             "download_url": None,
         }
-        if row.status == "ok" and row.output_path:
+        if row.status == "ok" and row.kind != "Reference" and row.output_path:
             output_path = Path(row.output_path).resolve()
             if output_path.parent == output_dir.resolve() and output_path.is_file():
                 item["download_url"] = f"/api/results/{session_id}/{output_path.name}"
