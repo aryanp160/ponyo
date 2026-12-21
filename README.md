@@ -7,7 +7,8 @@ Ponyo is a lossless image codec with a trainable causal predictor and a desktop 
 The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the uncompressed decoded pixel buffer. Every codec receives the same normalized RGB/RGBA pixels.
 
 Methods included:
-- Ponyo (lossless; uses the locally installed trained model when present)
+- Ponyo (lossless; automatically selects the smallest complete candidate among its predictive, image-trained, and palette paths)
+- Ponyo adaptive baseline and Ponyo image-trained predictor (diagnostic rows shown when an image-specific model is available)
 - Optimized PNG (lossless)
 - WebP Lossless (lossless)
 - TIFF LZW (lossless)
@@ -44,7 +45,7 @@ ponyo-gui
 
 ## Browser camera demo
 
-Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo against established codecs and show sizes, reductions versus raw pixels, timings, and downloadable outputs. An image picker follows the identical train-then-compare workflow.
+Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo's smallest complete candidate, its untrained adaptive baseline, its forced image-trained candidate, and established codecs. Training, encoding, and decoding times are reported separately. An image picker follows the identical train-then-compare workflow.
 
 Install and launch from the repository root:
 
@@ -200,7 +201,7 @@ ponyo inspect output.ponyo
 ponyo benchmark ./images --output results.csv
 ```
 
-## Hybrid codec v3
+## Hybrid codec v4
 
 Version 3 keeps the learned causal predictor and adds two alternative lossless
 coding paths. Ponyo evaluates the complete encoded candidates and stores the
@@ -232,7 +233,7 @@ Ponyo beats WebP; that must be established with held-out benchmarks.
 
 ## Format and integrity
 
-The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with arithmetic coding or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
+The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with adaptive Rice coding, arithmetic coding, or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
 
 ## Development
 

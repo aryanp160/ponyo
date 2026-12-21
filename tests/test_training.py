@@ -1,5 +1,7 @@
 import numpy as np
 
+from ponyo.checkerboard import context_offsets
+from ponyo.learned import FOUR_NEIGHBOR_MODEL_VERSION
 from ponyo.training import _make_training_batch
 
 
@@ -30,3 +32,9 @@ def test_single_image_batch_handles_odd_width_boundaries() -> None:
     assert features.shape == (15, 12)
     assert targets.shape == (15, 3)
     assert np.allclose(features[:, 0::3], 0.0)
+
+
+def test_v2_seed_contexts_are_from_previous_rows_only() -> None:
+    offsets = context_offsets(0, FOUR_NEIGHBOR_MODEL_VERSION)
+    assert len(offsets) == 4
+    assert all(dy < 0 for dy, _ in offsets)
