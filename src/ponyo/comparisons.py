@@ -126,7 +126,7 @@ def compress_and_compare(
         CompressionResult(
             method="Raw pixels",
             kind="Reference",
-            output_path=str(canonical_source),
+            output_path="",
             output_bytes=raw_pixel_bytes,
             reduction_percent=0.0,
             detail=(
