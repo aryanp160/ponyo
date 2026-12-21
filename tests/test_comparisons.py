@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from ponyo.codec import decode_image, inspect_file
+from ponyo.codec import decode_image
 from ponyo.comparisons import compress_and_compare
 from ponyo.learned import FourNeighborPredictor
 

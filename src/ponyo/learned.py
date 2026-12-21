@@ -158,7 +158,7 @@ class FourNeighborPredictor:
     @classmethod
     def from_dict(cls, data: dict[str, Any]):
         if not isinstance(data, dict):
-            raise ValueError("invalid Ponyo single-image model")
+            raise TypeError("invalid Ponyo single-image model")
         model_format = data.get("format")
         return cls(
             data["w1_q8_8"], data["b1_q8_8"], data["w2_q8_8"], data["b2_q8_8"],
