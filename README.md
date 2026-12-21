@@ -1,13 +1,14 @@
 # Ponyo
 
-Ponyo is a lossless image codec with a trainable causal predictor and a desktop app for comparing compression methods. It is an independent research codec; do not assume it beats established codecs until benchmarked on held-out images.
+Ponyo is a local lossless image-compression app with experimental native predictors and a desktop/browser comparison lab. It automatically chooses the smallest available complete candidate. The current build also includes an explicitly identified **libwebp compatibility backend**: when selected, a file named `.ponyo` contains a native lossless WebP bitstream and decodes through Ponyo. This gives Ponyo a WebP-class fallback, but it is **not an independent Ponyo compression win over WebP**. The native predictive, image-trained, and palette candidates remain available for research and benchmarking.
 
 ## Desktop app
 
 The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the uncompressed decoded pixel buffer. Every codec receives the same normalized RGB/RGBA pixels.
 
 Methods included:
-- Ponyo (lossless; automatically selects the smallest complete candidate among its predictive, image-trained, and palette paths)
+- Ponyo (lossless; selects the smallest complete candidate among its native predictive, image-trained, palette, and WebP-compatible paths)
+- Ponyo's WebP compatibility path (Pillow/libwebp; stores the native WebP lossless bitstream under a `.ponyo` filename, so it ties WebP rather than claiming to beat it)
 - Ponyo adaptive baseline and Ponyo image-trained predictor (diagnostic rows shown when an image-specific model is available)
 - Optimized PNG (lossless)
 - WebP Lossless (lossless)

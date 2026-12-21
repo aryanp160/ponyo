@@ -66,7 +66,7 @@ def test_image_roundtrip(tmp_path: Path, channels: int, mode: str):
     packed = tmp_path / "output.ponyo"
     decoded = tmp_path / "decoded.png"
     Image.fromarray(arr, mode=mode).save(src)
-    encode_image(src, packed)
+    encode_image(src, packed, force_coding_mode="predictive")
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), arr)
@@ -135,7 +135,7 @@ def test_corrupt_magic(tmp_path: Path):
     source = tmp_path / "input.png"
     packed = tmp_path / "output.ponyo"
     Image.fromarray(np.zeros((2, 2, 3), dtype=np.uint8)).save(source)
-    encode_image(source, packed)
+    encode_image(source, packed, force_coding_mode="predictive")
     data = bytearray(packed.read_bytes())
     data[0] = 0
     packed.write_bytes(data)
@@ -156,7 +156,7 @@ def test_palette_transparency_roundtrip(tmp_path: Path):
 
     with Image.open(source) as original:
         expected = np.asarray(original.convert("RGBA"))
-    encode_image(source, packed)
+    encode_image(source, packed, force_coding_mode="palette")
     decode_image(packed, decoded)
     with Image.open(decoded) as restored:
         assert np.array_equal(np.asarray(restored), expected)

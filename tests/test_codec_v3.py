@@ -41,7 +41,7 @@ def test_predictive_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    encode_image(source, packed)
+    encode_image(source, packed, force_coding_mode="predictive")
     assert inspect_file(packed)["version"] == 5
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
@@ -62,7 +62,7 @@ def test_palette_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    stats = encode_image(source, packed)
+    stats = encode_image(source, packed, force_coding_mode="palette")
     assert stats["coding_mode"] == "palette"
     assert inspect_file(packed)["header"]["coding_mode"] == "palette"
     assert "palette_b64" in inspect_file(packed)["header"]
@@ -80,7 +80,7 @@ def test_learned_predictor_with_new_container_roundtrips(tmp_path: Path) -> None
     Image.fromarray(pixels).save(source)
     model_file.write_text(json.dumps(zero_predictor().to_dict()), encoding="utf-8")
 
-    encode_image(source, packed, model_path=model_file)
+    encode_image(source, packed, model_path=model_file, force_coding_mode="predictive")
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), pixels)

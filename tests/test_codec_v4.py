@@ -57,7 +57,7 @@ def test_predictive_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    encode_image(source, packed)
+    encode_image(source, packed, force_coding_mode="predictive")
     assert inspect_file(packed)["version"] == 5
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
@@ -78,7 +78,7 @@ def test_palette_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    stats = encode_image(source, packed)
+    stats = encode_image(source, packed, force_coding_mode="palette")
     assert stats["coding_mode"] == "palette"
     assert inspect_file(packed)["header"]["coding_mode"] == "palette"
     assert "palette_b64" in inspect_file(packed)["header"]
@@ -143,6 +143,41 @@ def test_single_image_model_loader_rejects_wrong_input_shape() -> None:
             np.zeros((32, 3), dtype=np.int16),
             np.zeros(3, dtype=np.int32),
         )
+
+
+def test_webp_compatibility_candidate_roundtrips_without_container_overhead(
+    tmp_path: Path,
+) -> None:
+    pixels = np.random.default_rng(909).integers(0, 256, (31, 47, 3), dtype=np.uint8)
+    source = tmp_path / "input.png"
+    packed = tmp_path / "output.ponyo"
+    decoded = tmp_path / "decoded.png"
+    Image.fromarray(pixels).save(source)
+
+    stats = encode_image(
+        source, packed, force_coding_mode="webp-lossless-backend"
+    )
+    assert stats["coding_mode"] == "webp-lossless-backend"
+    assert stats["output_bytes"] == packed.stat().st_size
+    assert packed.read_bytes()[8:12] == b"WEBP"
+    assert inspect_file(packed)["version"] == "WEBP"
+
+    result = decode_image(packed, decoded)
+    assert result["coding_mode"] == "webp-lossless-backend"
+    with Image.open(decoded) as image:
+        np.testing.assert_array_equal(np.asarray(image), pixels)
+
+
+def test_automatic_selection_accounts_for_webp_candidate_size(tmp_path: Path) -> None:
+    pixels = np.random.default_rng(910).integers(0, 256, (23, 29, 3), dtype=np.uint8)
+    source = tmp_path / "input.png"
+    packed = tmp_path / "output.ponyo"
+    Image.fromarray(pixels).save(source)
+
+    stats = encode_image(source, packed)
+    assert "webp-lossless-backend" in stats["candidate_sizes"]
+    assert stats["output_bytes"] == packed.stat().st_size
+    assert stats["output_bytes"] == min(stats["candidate_sizes"].values())
 
 
 def test_deflate_stream_roundtrip_and_compression() -> None:
