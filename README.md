@@ -200,7 +200,7 @@ Ponyo beats WebP; that must be established with held-out benchmarks.
 
 ## Format and integrity
 
-The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, adaptive arithmetic-coded residuals, embedded learned-model weights when used, and a SHA-256 digest of the original pixel array. The decoder verifies the digest after reconstruction.
+The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with arithmetic coding or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
 
 ## Development
 
