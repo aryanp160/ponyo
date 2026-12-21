@@ -172,10 +172,8 @@ def compress_and_compare(
     tasks: list[tuple[str, str, str]] = [
         ("Ponyo", "Lossless", ".ponyo"),
         ("PNG optimized", "Lossless", ".png"),
-        ("WebP lossless", "Lossless", ".webp"),
         ("JPEG XL lossless", "Lossless", ".jxl"),
         ("TIFF LZW", "Lossless", ".tiff"),
-        ("WebP quality 85", "Lossy", ".webp"),
         ("JPEG XL distance 1.0", "Lossy", ".jxl"),
         ("JPEG quality 85", "Lossy", ".jpg"),
     ]
@@ -213,12 +211,6 @@ def compress_and_compare(
             elif method == "PNG optimized":
                 image.save(target, format="PNG", optimize=True, compress_level=9)
                 detail = "Pixel-exact"
-            elif method == "WebP lossless":
-                image.save(target, format="WEBP", lossless=True, quality=100, method=6, exact=True)
-                detail = "Pixel-exact"
-            elif method == "WebP quality 85":
-                image.save(target, format="WEBP", quality=85, method=6)
-                detail = "Lossy; quality setting 85"
             elif method == "JPEG quality 85":
                 if image.mode == "RGBA":
                     jpeg_image = Image.new("RGB", image.size, (255, 255, 255))
