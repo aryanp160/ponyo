@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import io
 import re
+import time
 import uuid
 from importlib.resources import files as package_files
 from pathlib import Path
@@ -66,6 +67,9 @@ def _serialise_results(
             "output_bytes": row.output_bytes,
             "reduction_percent": round(row.reduction_percent, 3),
             "elapsed_seconds": round(row.elapsed_seconds, 3),
+            "decode_seconds": (
+                round(row.decode_seconds, 3) if row.decode_seconds is not None else None
+            ),
             "status": row.status,
             "detail": row.detail,
             "download_url": None,
@@ -87,7 +91,7 @@ async def _run_training_and_comparison(
     channels: int,
     uploaded_png_bytes: int,
 ) -> None:
-    """Train on this image first; only after training, start codec comparisons."""
+    """Train first; measure training separately from encoder/decoder timings."""
     job = JOBS[session_id]
     model_path = output_dir / "image_adaptive_model.json"
     try:
@@ -109,6 +113,7 @@ async def _run_training_and_comparison(
                 device=str(update.get("device", "auto")),
             )
 
+        training_started = time.perf_counter()
         training_info = await run_in_threadpool(
             train_single_image_model,
             source,
@@ -118,6 +123,9 @@ async def _run_training_and_comparison(
             device="auto",
             max_pixels=TRAINING_MAX_PIXELS,
             progress=training_progress,
+        )
+        training_info["training_seconds"] = round(
+            time.perf_counter() - training_started, 3
         )
 
         job.update(
@@ -154,7 +162,7 @@ async def _run_training_and_comparison(
             message="Image training and codec comparison complete.",
             result=result,
         )
-    except Exception as exc:  # noqa: BLE001 - return every background-job failure to the browser.
+    except Exception as exc:  # noqa: BLE001 - surface background failures to the browser.
         job.update(
             status="failed",
             stage="failed",
@@ -207,28 +215,16 @@ async def compare(
         )
 
     JOBS[session_id] = {
-        "session_id": session_id,
-        "status": "queued",
-        "stage": "queued",
-        "progress": 0.0,
-        "message": "Image saved locally. Training will start next…",
+        "session_id": session_id, "status": "queued", "stage": "queued",
+        "progress": 0.0, "message": "Image saved locally. Training will start next…",
     }
     background_tasks.add_task(
-        _run_training_and_comparison,
-        session_id,
-        source,
-        output_dir,
-        width,
-        height,
-        channels,
-        len(data),
+        _run_training_and_comparison, session_id, source, output_dir,
+        width, height, channels, len(data),
     )
     return {
-        "session_id": session_id,
-        "status": "queued",
-        "width": width,
-        "height": height,
-        "channels": channels,
+        "session_id": session_id, "status": "queued",
+        "width": width, "height": height, "channels": channels,
         "raw_pixel_bytes": width * height * channels,
     }
 
@@ -267,11 +263,8 @@ def main() -> None:
     if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
         parser.error("--ssl-certfile and --ssl-keyfile must be supplied together.")
     uvicorn.run(
-        app,
-        host=args.host,
-        port=args.port,
-        ssl_certfile=args.ssl_certfile,
-        ssl_keyfile=args.ssl_keyfile,
+        app, host=args.host, port=args.port,
+        ssl_certfile=args.ssl_certfile, ssl_keyfile=args.ssl_keyfile,
     )
 
 
