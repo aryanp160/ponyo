@@ -14,6 +14,14 @@ from PIL import Image
 from .codec import decode_image, encode_image
 from .learned import FourNeighborPredictor, load_model
 
+JXL_MISSING_MESSAGE = (
+    "cjxl/djxl not found on PATH. Install the official libjxl tools: "
+    "Windows binaries are available at https://github.com/libjxl/libjxl/releases/latest "
+    "(add the folder containing cjxl.exe and djxl.exe to PATH); "
+    "Ubuntu/Debian: sudo apt install libjxl-tools; macOS: brew install jpeg-xl. "
+    "Restart Ponyo after updating PATH."
+)
+
 ProgressCallback = Callable[[str], None]
 
 
@@ -228,7 +236,7 @@ def compress_and_compare(
                 detail = "Pixel-exact"
             elif method == "JPEG XL lossless":
                 if cjxl is None:
-                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                    raise RuntimeError(JXL_MISSING_MESSAGE)
                 _run_cjxl(cjxl, canonical_source, target, distance=0.0)
                 detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
             elif method == "JPEG XL distance 1.0":

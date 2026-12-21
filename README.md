@@ -43,6 +43,17 @@ pip install -e '.[desktop]'
 ponyo-gui
 ```
 
+### Enable JPEG XL comparisons
+
+Ponyo uses the official `cjxl` encoder and `djxl` decoder command-line tools.
+Install them and ensure both executables are on `PATH` before starting Ponyo.
+
+- **Windows:** download the Windows binaries from the [official libjxl releases](https://github.com/libjxl/libjxl/releases/latest), extract them, and add the folder containing `cjxl.exe` and `djxl.exe` to your user `PATH`. Open a new terminal and verify with `cjxl --version` and `djxl --version`.
+- **Ubuntu/Debian:** `sudo apt install libjxl-tools`.
+- **macOS:** `brew install jpeg-xl`.
+
+If the app was already running while you changed `PATH`, close and restart it. The comparison reports JPEG XL as unavailable when these tools cannot be found.
+
 ## Browser camera demo
 
 Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo's smallest complete candidate, its untrained adaptive baseline, its forced image-trained candidate, and established codecs. Training, encoding, and decoding times are reported separately. An image picker follows the identical train-then-compare workflow.
@@ -182,10 +193,9 @@ It enumerates Wikimedia Commons categories and accepts only metadata labelled CC
 
 For a quick smoke run after download, pass `--limit-per-genre 2` to the evaluator; omit that option for the full suite.
 
-Install JPEG XL and run:
+After installing the JPEG XL tools using the instructions above, run:
 
 ```bash
-brew install jpeg-xl
 python scripts/evaluate_genres.py ./test_images --output ./artifacts/genre-evaluation
 ```
 
@@ -236,7 +246,7 @@ Ponyo beats WebP; that must be established with held-out benchmarks.
 
 ## Format and integrity
 
-The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with adaptive Rice coding, arithmetic coding, or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
+The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with adaptive Rice coding, arithmetic coding, or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 and later support exact palette-index coding. The decoder verifies the digest after reconstruction.
 
 ## Development
 
