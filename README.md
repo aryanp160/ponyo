@@ -7,7 +7,8 @@ Ponyo is a lossless image codec with a trainable causal predictor and a desktop 
 The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the uncompressed decoded pixel buffer. Every codec receives the same normalized RGB/RGBA pixels.
 
 Methods included:
-- Ponyo (lossless; uses the locally installed trained model when present)
+- Ponyo (lossless; automatically selects the smallest complete candidate among its predictive, image-trained, and palette paths)
+- Ponyo adaptive baseline and Ponyo image-trained predictor (diagnostic rows shown when an image-specific model is available)
 - Optimized PNG (lossless)
 - WebP Lossless (lossless)
 - TIFF LZW (lossless)
@@ -42,9 +43,20 @@ pip install -e '.[desktop]'
 ponyo-gui
 ```
 
+### Enable JPEG XL comparisons
+
+Ponyo uses the official `cjxl` encoder and `djxl` decoder command-line tools.
+Install them and ensure both executables are on `PATH` before starting Ponyo.
+
+- **Windows:** download the Windows binaries from the [official libjxl releases](https://github.com/libjxl/libjxl/releases/latest), extract them, and add the folder containing `cjxl.exe` and `djxl.exe` to your user `PATH`. Open a new terminal and verify with `cjxl --version` and `djxl --version`.
+- **Ubuntu/Debian:** `sudo apt install libjxl-tools`.
+- **macOS:** `brew install jpeg-xl`.
+
+If the app was already running while you changed `PATH`, close and restart it. The comparison reports JPEG XL as unavailable when these tools cannot be found.
+
 ## Browser camera demo
 
-Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo against established codecs and show sizes, reductions versus raw pixels, timings, and downloadable outputs. An image picker follows the identical train-then-compare workflow.
+Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and automatically run the full workflow: first train an image-adaptive predictor using every pixel in that one frame, then compare Ponyo's smallest complete candidate, its untrained adaptive baseline, its forced image-trained candidate, and established codecs. Training, encoding, and decoding times are reported separately. An image picker follows the identical train-then-compare workflow.
 
 Install and launch from the repository root:
 
@@ -98,19 +110,21 @@ two-pass checkerboard scan:
    neighbours are all even-parity pixels and are already decoded.
 
 The single 12-input neural predictor is trained on every pixel with the exact
-context that the decoder will have for that pixel. The model's quantized weights
+context that the decoder will have for that pixel. New v2 single-image models
+use seed references from prior rows only, enabling vectorized row-wise integer
+inference. Earlier v1 single-image models retain their original context offsets
+and remain supported. The model's quantized weights
 are embedded in the `.ponyo` file, so decompression does not need PyTorch or the
 separate training checkpoint. All inference uses deterministic integer
 arithmetic and is verified by the pixel SHA-256 digest.
 
-To train on the exact camera frame created by the local website, use that
-session's `camera_frame.png` file under `$HOME/.ponyo/web-results/<session-id>/`.
-After copying the model to `~/.ponyo/model.json`, the next desktop or browser
-comparison loads and explicitly tests that model, even when its output is
-larger than the baseline. This makes the image-adaptive result visible rather
-than silently falling back to the older predictor. Direct encoder calls can
-still compare candidates and prefer the smaller complete bitstream. The
-comparison continues to use the same raw-pixel reference.
+The browser pipeline passes the freshly trained model directly into the
+comparison; no manual model copy is needed. Results include the automatically
+selected smallest Ponyo file, the forced untrained adaptive baseline, and
+the forced image-trained predictor. This keeps the effect of training visible
+even when the trained candidate loses. Normal `encode_image` calls choose
+the smallest complete candidate, including its header. `force_coding_mode`
+exists only for controlled diagnostics.
 
 Training on one image is not automatically better compression. The model adds
 header bytes and may overfit; compare the final `.ponyo` file size and time
@@ -179,10 +193,9 @@ It enumerates Wikimedia Commons categories and accepts only metadata labelled CC
 
 For a quick smoke run after download, pass `--limit-per-genre 2` to the evaluator; omit that option for the full suite.
 
-Install JPEG XL and run:
+After installing the JPEG XL tools using the instructions above, run:
 
 ```bash
-brew install jpeg-xl
 python scripts/evaluate_genres.py ./test_images --output ./artifacts/genre-evaluation
 ```
 
@@ -200,29 +213,31 @@ ponyo inspect output.ponyo
 ponyo benchmark ./images --output results.csv
 ```
 
-## Hybrid codec v3
+## Hybrid codec v5
 
-Version 3 keeps the learned causal predictor and adds two alternative lossless
-coding paths. Ponyo evaluates the complete encoded candidates and stores the
-smaller one:
+Version 5 evaluates complete encoded candidates, including their container
+headers, and stores the smallest. Its image-trained checkerboard path compares
+adaptive Rice residual coding against the existing byte-stream DEFLATE/arithmetic
+candidate. Version 5 is used so older v4 decoders reject the new Rice stream
+rather than misinterpreting it; the new decoder continues to read v1–v4 files.
 
 - **Predictive path:** reversible YCoCg-R plus the existing optional trained
   9-32-3 integer MLP predictor. The residual stream is encoded with whichever
   is smaller: Ponyo's adaptive arithmetic coder or DEFLATE.
 - **Palette path:** for images up to one million pixels with at most 256
   distinct RGB/RGBA colours, pixels are represented as 8-bit palette indexes.
-  This candidate is selected only when its complete file (including metadata)
-  is smaller than the predictive candidate.
+  This candidate is evaluated even when an image-trained model is supplied.
 - **DEFLATE:** uses LZ77-style backward references and Huffman coding through
   Python's native zlib implementation. This borrows general techniques also
   found in lossless image codecs; it is not an implementation of WebP's VP8L
   bitstream or colour-cache format.
 
-The trained predictor still runs in the predictive candidate and its fixed-point
-weights are embedded when that candidate wins. Palette mode is deliberately
-non-ML because exact palette indexes are more efficient for low-colour images.
-All modes are lossless and verified by the stored SHA-256 pixel digest. Ponyo
-continues to read version 1 and 2 files; new files use version 3.
+The image-trained candidate embeds its fixed-point model. Palette mode is
+deliberately non-ML because exact palette indexes are more efficient for
+low-colour images. All modes are lossless and verified by the stored SHA-256
+pixel digest. Ponyo continues to read legacy container versions 1–4, including the original
+v4 single-image model format; new containers use version 5 with the new
+model-format identifier and Rice stream marker.
 
 The benchmark reference remains the same: width × height × channels bytes for
 the original decoded RGB/RGBA pixel buffer. Do not change the baseline to an
@@ -232,7 +247,7 @@ Ponyo beats WebP; that must be established with held-out benchmarks.
 
 ## Format and integrity
 
-The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with arithmetic coding or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 also supports exact palette-index coding. The decoder verifies the digest after reconstruction.
+The versioned `.ponyo` container stores dimensions, color mode, reversible YCoCg-R transform metadata, predictor symbols, residual data encoded with adaptive Rice coding, arithmetic coding, or DEFLATE, optional embedded learned-model weights, and a SHA-256 digest of the original pixel array. Version 3 and later support exact palette-index coding. The decoder verifies the digest after reconstruction.
 
 ## Development
 

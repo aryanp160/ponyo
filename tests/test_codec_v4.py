@@ -10,6 +10,7 @@ from ponyo.codec import (
     MAGIC,
     PREFIX,
     _decode_stream,
+    _encode_checkerboard,
     _varint,
     decode_image,
     encode_image,
@@ -17,7 +18,11 @@ from ponyo.codec import (
 )
 from ponyo.entropy import encode_bytes
 from ponyo.errors import FormatError
-from ponyo.learned import FourNeighborPredictor, LearnedPredictor
+from ponyo.learned import (
+    LEGACY_FOUR_NEIGHBOR_MODEL_VERSION,
+    FourNeighborPredictor,
+    LearnedPredictor,
+)
 from ponyo.predict import build_residuals
 from ponyo.transforms import transform_pixels
 
@@ -53,7 +58,7 @@ def test_predictive_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     Image.fromarray(pixels, mode=mode).save(source)
 
     encode_image(source, packed)
-    assert inspect_file(packed)["version"] == 4
+    assert inspect_file(packed)["version"] == 5
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), pixels)
@@ -82,7 +87,7 @@ def test_palette_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
         assert np.array_equal(np.asarray(image), pixels)
 
 
-def test_legacy_predictor_with_v4_container_roundtrips(tmp_path: Path) -> None:
+def test_legacy_predictor_with_v5_container_roundtrips(tmp_path: Path) -> None:
     pixels = np.random.default_rng(22).integers(0, 256, (10, 12, 3), dtype=np.uint8)
     source = tmp_path / "input.png"
     model_file = tmp_path / "model.json"
@@ -91,7 +96,7 @@ def test_legacy_predictor_with_v4_container_roundtrips(tmp_path: Path) -> None:
     Image.fromarray(pixels).save(source)
     model_file.write_text(json.dumps(zero_predictor().to_dict()), encoding="utf-8")
 
-    encode_image(source, packed, model_path=model_file)
+    encode_image(source, packed, model_path=model_file, force_coding_mode="predictive")
     assert inspect_file(packed)["header"]["coding_mode"] == "predictive"
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
@@ -114,8 +119,11 @@ def test_single_image_four_neighbour_model_roundtrips(
     model = zero_four_neighbor_predictor(image_hash, pixels.shape[0] * pixels.shape[1])
     model_file.write_text(json.dumps(model.to_dict()), encoding="utf-8")
 
-    stats = encode_image(source, packed, model_path=model_file)
+    stats = encode_image(
+        source, packed, model_path=model_file, force_coding_mode="checkerboard-4n"
+    )
     header = inspect_file(packed)["header"]
+    assert inspect_file(packed)["version"] == 5
     assert stats["coding_mode"] == "checkerboard-4n"
     assert header["coding_mode"] == "checkerboard-4n"
     assert header["learned_model"]["training_pixels"] == pixels.shape[0] * pixels.shape[1]
@@ -186,3 +194,52 @@ def test_legacy_files_still_decode(tmp_path: Path, version: int) -> None:
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), pixels)
+
+
+def test_legacy_v4_checkerboard_container_still_decodes(tmp_path: Path) -> None:
+    """A v5 decoder must retain the v1 checkerboard model used by old v4 files."""
+    import zlib
+
+    pixels = np.random.default_rng(404).integers(0, 256, (9, 11, 3), dtype=np.uint8)
+    height, width, channels = pixels.shape
+    transformed, transform = transform_pixels(pixels)
+    model = FourNeighborPredictor(
+        np.zeros((12, 32), dtype=np.int16),
+        np.zeros(32, dtype=np.int32),
+        np.zeros((32, 3), dtype=np.int16),
+        np.zeros(3, dtype=np.int32),
+        training_image_sha256=hashlib.sha256(pixels.tobytes()).hexdigest(),
+        training_pixels=height * width,
+        model_format=LEGACY_FOUR_NEIGHBOR_MODEL_VERSION,
+    )
+    residual_values = _encode_checkerboard(transformed, model)
+    raw_stream = b"".join(_varint(int(value)) for value in residual_values)
+    header = {
+        "width": width,
+        "height": height,
+        "mode": "RGB",
+        "channels": channels,
+        "transform": transform,
+        "coding_mode": "checkerboard-4n",
+        "predictor": "single-image-four-neighbour-mlp-v1",
+        "samples": height * width * channels,
+        "raw_bytes": len(raw_stream),
+        "pixel_sha256": hashlib.sha256(pixels.tobytes()).hexdigest(),
+        "entropy": "zlib-deflate-v1",
+        "learned_model": model.to_dict(),
+    }
+    header_bytes = json.dumps(
+        header, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    packed = tmp_path / "legacy-v4-checkerboard.ponyo"
+    packed.write_bytes(
+        PREFIX.pack(MAGIC, 4, len(header_bytes))
+        + header_bytes
+        + zlib.compress(raw_stream, level=9)
+    )
+
+    decoded = tmp_path / "legacy-v4-restored.png"
+    result = decode_image(packed, decoded)
+    assert result["coding_mode"] == "checkerboard-4n"
+    with Image.open(decoded) as image:
+        np.testing.assert_array_equal(np.asarray(image), pixels)

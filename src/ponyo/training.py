@@ -1,4 +1,4 @@
-"""Train an image-adaptive Ponyo predictor using every pixel in one image."""
+"""Train an image-adaptive predictor against a differentiable residual-rate objective."""
 from __future__ import annotations
 
 import hashlib
@@ -35,16 +35,15 @@ def _normalise_targets(values: np.ndarray) -> np.ndarray:
 def _make_training_batch(
     transformed: np.ndarray, flat_indices: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Build the exact neighbour contexts the two-pass decoder will have."""
+    """Build contexts using the exact v2 scan available to the decoder."""
     height, width, _ = transformed.shape
     ys = flat_indices // width
     xs = flat_indices % width
     parity = (ys + xs) & 1
     contexts = np.empty((len(flat_indices), 4, 3), dtype=np.int32)
     neutral = np.asarray(NEUTRAL_CONTEXT, dtype=np.int32)
-    seed_offsets = context_offsets(0)
-    four_offsets = context_offsets(1)
-
+    seed_offsets = context_offsets(0, FOUR_NEIGHBOR_MODEL_VERSION)
+    four_offsets = context_offsets(1, FOUR_NEIGHBOR_MODEL_VERSION)
     for neighbour_index in range(4):
         seed_dy, seed_dx = seed_offsets[neighbour_index]
         four_dy, four_dx = four_offsets[neighbour_index]
@@ -53,16 +52,13 @@ def _make_training_batch(
         source_y = ys + dy
         source_x = xs + dx
         valid = (
-            (source_y >= 0)
-            & (source_y < height)
-            & (source_x >= 0)
-            & (source_x < width)
+            (source_y >= 0) & (source_y < height)
+            & (source_x >= 0) & (source_x < width)
         )
         contexts[:, neighbour_index, :] = neutral
         contexts[valid, neighbour_index, :] = transformed[
             source_y[valid], source_x[valid], :3
         ]
-
     targets = transformed[ys, xs, :3]
     return _normalise_contexts(contexts), _normalise_targets(targets)
 
@@ -75,7 +71,8 @@ def _export_quantised(
     linear = [layer for layer in model.layers if isinstance(layer, nn.Linear)]
     result: dict[str, object] = {
         "format": FOUR_NEIGHBOR_MODEL_VERSION,
-        "training_method": "single-image-all-pixels-checkerboard-four-neighbour",
+        "training_method": "single-image-all-pixels-rate-aware-qat-checkerboard-v2",
+        "training_objective": "q8.8-quantisation-aware-log-residual-rate-proxy",
         "training_image_sha256": image_sha256,
         "training_pixels": training_pixels,
     }
@@ -104,6 +101,19 @@ def _choose_device(torch: object, requested: str):
     return torch.device("cpu")
 
 
+def _fake_quant_q8_8(torch, values, low: float, high: float):
+    """Straight-through rounded Q8.8 quantizer for inputs and model parameters."""
+    clipped = torch.clamp(values, low, high)
+    quantised = torch.round(clipped * 256.0) / 256.0
+    return clipped + (quantised - clipped).detach()
+
+
+def _fake_quant_floor_q8_8(torch, values):
+    """Match the decoder's arithmetic right-shift (floor) after a fixed-point dot."""
+    quantised = torch.floor(values * 256.0) / 256.0
+    return values + (quantised - values).detach()
+
+
 def train_single_image_model(
     image_path: str | Path,
     output_path: str | Path,
@@ -117,7 +127,7 @@ def train_single_image_model(
     max_pixels: int = 10_000_000,
     progress: TrainingProgress | None = None,
 ) -> dict[str, object]:
-    """Train using every pixel of exactly one still image and export a decoder-ready model."""
+    """Train every pixel with Q8.8-aware residual-rate proxy loss."""
     try:
         import torch
         from torch import nn
@@ -133,7 +143,6 @@ def train_single_image_model(
         raise ValueError(f"Training input must be one image file: {source}")
     if epochs < 1 or batch_size < 1 or max_pixels < 1:
         raise ValueError("epochs, batch size and max-pixels must be positive.")
-
     try:
         with Image.open(source) as image:
             if getattr(image, "n_frames", 1) != 1:
@@ -164,56 +173,77 @@ def train_single_image_model(
                 nn.Linear(32, 3),
             )
 
-        def forward(self, values: torch.Tensor) -> torch.Tensor:
-            return self.layers(values)
-
     model = FourNeighborNet().to(target_device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=learning_rate)
     generator = np.random.default_rng(seed)
+    channel_scale = torch.tensor([127.0, 255.0, 255.0], device=target_device)
+    rate_proxy_total = 0.0
 
     def report(stage: str, message: str, completed: int, total: int) -> None:
         if progress:
-            progress(
-                {
-                    "stage": stage,
-                    "message": message,
-                    "progress": completed / max(1, total),
-                    "training_pixels": total_pixels,
-                    "epoch": completed if stage == "training" else epochs,
-                    "epochs": epochs,
-                    "device": str(target_device),
-                }
-            )
+            progress({
+                "stage": stage,
+                "message": message,
+                "progress": completed / max(1, total),
+                "training_pixels": total_pixels,
+                "epoch": completed if stage == "training" else epochs,
+                "epochs": epochs,
+                "device": str(target_device),
+            })
 
     report(
         "training",
-        f"Training on all {total_pixels:,} pixels ({width} × {height})…",
+        f"Training on all {total_pixels:,} pixels with a quantized residual-rate objective…",
         0,
         epochs,
     )
     for epoch in range(epochs):
         model.train()
         order = generator.permutation(total_pixels)
-        total_loss = 0.0
+        total_rate = 0.0
         seen = 0
         for start in range(0, total_pixels, batch_size):
             indices = order[start : start + batch_size]
             feature_array, target_array = _make_training_batch(transformed, indices)
             features = torch.from_numpy(feature_array).to(target_device)
             targets = torch.from_numpy(target_array).to(target_device)
-            prediction = model(features)
-            loss = nn.functional.mse_loss(prediction, targets)
+
+            # Fake-quantize inputs, weights, biases and the hidden activation.
+            # The straight-through estimator keeps gradients flowing to float weights.
+            input_q = _fake_quant_q8_8(torch, features, -128.0, 127.996)
+            first, _, second = model.layers
+            w1 = _fake_quant_q8_8(torch, first.weight, -128.0, 127.996)
+            b1 = _fake_quant_q8_8(torch, first.bias, -8_388_608.0, 8_388_607.0)
+            w2 = _fake_quant_q8_8(torch, second.weight, -128.0, 127.996)
+            b2 = _fake_quant_q8_8(torch, second.bias, -8_388_608.0, 8_388_607.0)
+            # Integer inference floors each fixed-point dot product via >> 8,
+            # then adds its quantized bias. Emulate those exact decoder steps.
+            hidden_dot = nn.functional.linear(input_q, w1, None)
+            hidden_dot = _fake_quant_floor_q8_8(torch, hidden_dot)
+            hidden = torch.clamp(nn.functional.relu(hidden_dot + b1), 0.0, 32.0)
+
+            output_dot = nn.functional.linear(hidden, w2, None)
+            output_dot = _fake_quant_floor_q8_8(torch, output_dot)
+            prediction = torch.clamp(output_dot + b2, -8.0, 8.0)
+
+            # Approximate the bit cost of signed residuals instead of minimizing
+            # pixel MSE alone. Smooth-L1 is a small stabilizer, not the objective.
+            residual_units = (prediction - targets) * channel_scale
+            rate_proxy = torch.log2(1.0 + 2.0 * torch.abs(residual_units)).mean()
+            stabilizer = nn.functional.smooth_l1_loss(prediction, targets)
+            loss = rate_proxy + 0.005 * stabilizer
             optimizer.zero_grad(set_to_none=True)
             loss.backward()
             optimizer.step()
             batch_count = len(indices)
-            total_loss += float(loss.detach().item()) * batch_count
+            total_rate += float(rate_proxy.detach().item()) * batch_count
             seen += batch_count
 
-        mean_loss = total_loss / max(1, seen)
+        rate_proxy_total = total_rate / max(1, seen)
         report(
             "training",
-            f"Training model · epoch {epoch + 1}/{epochs} · all {seen:,} pixels · MSE {mean_loss:.6f}",
+            f"Rate-aware training · epoch {epoch + 1}/{epochs} · all {seen:,} pixels · "
+            f"estimated residual proxy {rate_proxy_total:.3f} bits/sample",
             epoch + 1,
             epochs,
         )
@@ -221,21 +251,20 @@ def train_single_image_model(
     model.eval()
     destination.parent.mkdir(parents=True, exist_ok=True)
     exported = _export_quantised(model, image_sha256, total_pixels)
+    exported["rate_proxy_bits_per_sample"] = round(rate_proxy_total, 6)
     destination.write_text(json.dumps(exported, separators=(",", ":")), encoding="utf-8")
 
     checkpoint = Path(checkpoint_path).expanduser().resolve() if checkpoint_path else None
     if checkpoint is not None:
         checkpoint.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(
-            {
-                "state_dict": model.state_dict(),
-                "image_sha256": image_sha256,
-                "training_pixels": total_pixels,
-                "epochs": epochs,
-                "seed": seed,
-            },
-            checkpoint,
-        )
+        torch.save({
+            "state_dict": model.state_dict(),
+            "image_sha256": image_sha256,
+            "training_pixels": total_pixels,
+            "epochs": epochs,
+            "seed": seed,
+            "objective": "q8.8-quantisation-aware-log-residual-rate-proxy",
+        }, checkpoint)
 
     result: dict[str, object] = {
         "model_path": str(destination),
@@ -246,6 +275,8 @@ def train_single_image_model(
         "height": height,
         "epochs": epochs,
         "device": str(target_device),
+        "objective": "Q8.8-aware log residual-rate proxy",
+        "rate_proxy_bits_per_sample": round(rate_proxy_total, 6),
     }
-    report("training_complete", "Training complete. Starting codec comparison…", epochs, epochs)
+    report("training_complete", "Rate-aware training complete. Starting codec comparison…", epochs, epochs)
     return result

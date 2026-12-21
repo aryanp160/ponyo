@@ -11,7 +11,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from .codec import encode_image
+from .codec import decode_image, encode_image
+from .learned import FourNeighborPredictor, load_model
+
+JXL_MISSING_MESSAGE = (
+    "cjxl/djxl not found on PATH. Install the official libjxl tools: "
+    "Windows binaries are available at https://github.com/libjxl/libjxl/releases/latest "
+    "(add the folder containing cjxl.exe and djxl.exe to PATH); "
+    "Ubuntu/Debian: sudo apt install libjxl-tools; macOS: brew install jpeg-xl. "
+    "Restart Ponyo after updating PATH."
+)
 
 ProgressCallback = Callable[[str], None]
 
@@ -24,6 +33,7 @@ class CompressionResult:
     output_bytes: int
     reduction_percent: float
     elapsed_seconds: float = 0.0
+    decode_seconds: float | None = None
     status: str = "ok"
     detail: str = ""
 
@@ -34,6 +44,35 @@ def _percent_reduction(original_bytes: int, output_bytes: int) -> float:
     return (1.0 - output_bytes / original_bytes) * 100.0
 
 
+def _measure_decode(method: str, target: Path, output_dir: Path) -> float | None:
+    started = time.perf_counter()
+    if method.startswith("Ponyo"):
+        decoded = output_dir / f".{target.stem}_decode_check.png"
+        try:
+            decode_image(target, decoded)
+        finally:
+            decoded.unlink(missing_ok=True)
+        return time.perf_counter() - started
+    if target.suffix.lower() == ".jxl":
+        djxl = shutil.which("djxl")
+        if djxl is None:
+            return None
+        decoded = output_dir / f".{target.stem}_decode_check.png"
+        try:
+            completed = subprocess.run(
+                [djxl, str(target), str(decoded)],
+                check=False, capture_output=True, text=True, timeout=1800,
+            )
+            if completed.returncode != 0 or not decoded.is_file():
+                return None
+        finally:
+            decoded.unlink(missing_ok=True)
+        return time.perf_counter() - started
+    with Image.open(target) as decoded:
+        decoded.load()
+    return time.perf_counter() - started
+
+
 def _save_result(
     rows: list[CompressionResult],
     method: str,
@@ -41,20 +80,17 @@ def _save_result(
     destination: Path,
     original_bytes: int,
     elapsed_seconds: float,
+    decode_seconds: float | None,
     detail: str = "",
 ) -> None:
     size = destination.stat().st_size
-    rows.append(
-        CompressionResult(
-            method=method,
-            kind=kind,
-            output_path=str(destination),
-            output_bytes=size,
-            reduction_percent=_percent_reduction(original_bytes, size),
-            elapsed_seconds=elapsed_seconds,
-            detail=detail,
-        )
-    )
+    rows.append(CompressionResult(
+        method=method, kind=kind, output_path=str(destination),
+        output_bytes=size,
+        reduction_percent=_percent_reduction(original_bytes, size),
+        elapsed_seconds=elapsed_seconds, decode_seconds=decode_seconds,
+        detail=detail,
+    ))
 
 
 def _run_cjxl(
@@ -65,19 +101,12 @@ def _run_cjxl(
     lossless_jpeg: bool = False,
 ) -> None:
     command = [
-        executable,
-        f"--distance={distance}",
+        executable, f"--distance={distance}",
         f"--lossless_jpeg={1 if lossless_jpeg else 0}",
-        "--effort=7",
-        str(source),
-        str(target),
+        "--effort=7", str(source), str(target),
     ]
     completed = subprocess.run(
-        command,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=1800,
+        command, check=False, capture_output=True, text=True, timeout=1800,
     )
     if completed.returncode != 0:
         detail = (completed.stderr or completed.stdout or "cjxl failed").strip()
@@ -93,20 +122,18 @@ def compress_and_compare(
     *,
     model_path: str | Path | None = None,
 ) -> list[CompressionResult]:
-    """Encode one decoded pixel buffer with every codec and compare to its raw size.
+    """Encode one normalized RGB/RGBA frame with every available codec.
 
-    The reference is width * height * channels bytes, not the size of the source
-    JPEG/PNG/WebP container. Every encoder receives the same normalized RGB/RGBA
-    PNG, avoiding unfair comparisons against an already-compressed JPEG input.
+    Ponyo's primary row is the smallest complete candidate. When an image-adaptive
+    model is supplied, separate diagnostic rows expose the untrained predictor and
+    forced image-trained predictor so training gains cannot be hidden by auto-select.
     """
     src = Path(source).expanduser().resolve()
     if not src.is_file():
         raise FileNotFoundError(src)
-
     destination_dir = (
         Path(output_dir).expanduser().resolve()
-        if output_dir is not None
-        else src.parent / f"{src.stem}_ponyo_results"
+        if output_dir is not None else src.parent / f"{src.stem}_ponyo_results"
     )
     destination_dir.mkdir(parents=True, exist_ok=True)
 
@@ -119,26 +146,30 @@ def compress_and_compare(
     width, height = image.size
     channels = len(image.getbands())
     raw_pixel_bytes = width * height * channels
-
-    # A shared lossless PNG source ensures every codec sees identical RGB/RGBA pixels.
     canonical_source = destination_dir / f"{src.stem}_comparison_source.png"
     image.save(canonical_source, format="PNG", compress_level=0)
 
-    rows = [
-        CompressionResult(
-            method="Raw pixels",
-            kind="Reference",
-            output_path="",
-            output_bytes=raw_pixel_bytes,
-            reduction_percent=0.0,
-            detail=(
-                f"Uncompressed {width} × {height} × {channels} RGB/RGBA pixel buffer; "
-                "all codecs receive these exact decoded pixels."
-            ),
-        )
-    ]
+    selected_model = model_path
+    if selected_model is None:
+        installed_model = Path.home() / ".ponyo" / "model.json"
+        selected_model = installed_model if installed_model.is_file() else None
+    image_adaptive = False
+    if selected_model is not None:
+        try:
+            image_adaptive = isinstance(load_model(selected_model), FourNeighborPredictor)
+        except (OSError, ValueError, KeyError, TypeError):
+            image_adaptive = False
 
-    tasks = [
+    rows = [CompressionResult(
+        method="Raw pixels", kind="Reference", output_path="",
+        output_bytes=raw_pixel_bytes, reduction_percent=0.0,
+        detail=(
+            f"Uncompressed {width} × {height} × {channels} RGB/RGBA pixel buffer; "
+            "all codecs receive these exact decoded pixels."
+        ),
+    )]
+
+    tasks: list[tuple[str, str, str]] = [
         ("Ponyo", "Lossless", ".ponyo"),
         ("PNG optimized", "Lossless", ".png"),
         ("WebP lossless", "Lossless", ".webp"),
@@ -160,22 +191,25 @@ def compress_and_compare(
         started = time.perf_counter()
         try:
             detail = ""
+            diagnostic_paths: dict[str, Path] = {}
             if method == "Ponyo":
-                selected_model = model_path
-                if selected_model is None:
-                    installed_model = Path.home() / ".ponyo" / "model.json"
-                    selected_model = installed_model if installed_model.is_file() else None
-                stats = encode_image(canonical_source, target, model_path=selected_model)
-                coding_mode = stats.get("coding_mode", "predictive")
+                if image_adaptive:
+                    diagnostic_paths = {
+                        "predictive": destination_dir / f"{src.stem}_ponyo_adaptive_baseline.ponyo",
+                        "checkerboard-4n": destination_dir / f"{src.stem}_ponyo_image_trained.ponyo",
+                    }
+                stats = encode_image(
+                    canonical_source,
+                    target,
+                    model_path=selected_model,
+                    candidate_paths=diagnostic_paths or None,
+                )
+                coding_mode = str(stats.get("coding_mode", "predictive"))
                 entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
-                if coding_mode == "palette":
-                    detail = f"Lossless palette-index coding; {entropy}"
-                elif coding_mode == "checkerboard-4n":
-                    detail = f"Image-trained four-neighbour ML predictor; {entropy}"
-                elif stats.get("learned_model"):
-                    detail = f"Legacy trained predictor; {entropy}"
-                else:
-                    detail = f"Reference predictor; {entropy}"
+                detail = (
+                    f"Automatic smallest-candidate selection: {coding_mode}; "
+                    f"{entropy}; candidates={stats.get('candidate_sizes', {})}"
+                )
             elif method == "PNG optimized":
                 image.save(target, format="PNG", optimize=True, compress_level=9)
                 detail = "Pixel-exact"
@@ -198,33 +232,60 @@ def compress_and_compare(
                 detail = "Pixel-exact"
             elif method == "JPEG XL lossless":
                 if cjxl is None:
-                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                    raise RuntimeError(JXL_MISSING_MESSAGE)
                 _run_cjxl(cjxl, canonical_source, target, distance=0.0)
                 detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
             elif method == "JPEG XL distance 1.0":
                 if cjxl is None:
-                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                    raise RuntimeError(JXL_MISSING_MESSAGE)
                 _run_cjxl(cjxl, canonical_source, target, distance=1.0)
                 detail = "libjxl cjxl; --distance=1.0 (lossy)"
 
-            elapsed = time.perf_counter() - started
+            encode_elapsed = time.perf_counter() - started
+            decode_elapsed = _measure_decode(method, target, destination_dir)
             _save_result(
-                rows, method, kind, target, raw_pixel_bytes, elapsed_seconds=elapsed, detail=detail
+                rows, method, kind, target, raw_pixel_bytes,
+                elapsed_seconds=encode_elapsed, decode_seconds=decode_elapsed,
+                detail=detail,
             )
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            elapsed = time.perf_counter() - started
-            rows.append(
-                CompressionResult(
-                    method=method,
-                    kind=kind,
-                    output_path="",
-                    output_bytes=0,
-                    reduction_percent=0.0,
-                    elapsed_seconds=elapsed,
-                    status="unavailable",
-                    detail=str(exc),
+            if method == "Ponyo" and image_adaptive:
+                diagnostics = (
+                    (
+                        "Ponyo adaptive baseline",
+                        "predictive",
+                        "Untrained adaptive predictor, written during the shared Ponyo candidate pass.",
+                    ),
+                    (
+                        "Ponyo image-trained",
+                        "checkerboard-4n",
+                        "Forced image-trained predictor, written during the shared Ponyo candidate pass.",
+                    ),
                 )
-            )
+                for diagnostic_name, candidate_mode, diagnostic_detail in diagnostics:
+                    diagnostic_file = Path(stats["candidate_paths"][candidate_mode])
+                    diagnostic_decode = _measure_decode(
+                        diagnostic_name, diagnostic_file, destination_dir
+                    )
+                    _save_result(
+                        rows,
+                        diagnostic_name,
+                        "Lossless",
+                        diagnostic_file,
+                        raw_pixel_bytes,
+                        elapsed_seconds=encode_elapsed,
+                        decode_seconds=diagnostic_decode,
+                        detail=(
+                            diagnostic_detail
+                            + " Encode time is shared candidate-set processing time."
+                        ),
+                    )
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            encode_elapsed = time.perf_counter() - started
+            rows.append(CompressionResult(
+                method=method, kind=kind, output_path="", output_bytes=0,
+                reduction_percent=0.0, elapsed_seconds=encode_elapsed,
+                status="unavailable", detail=str(exc),
+            ))
 
     report = destination_dir / "comparison.csv"
     with report.open("w", newline="", encoding="utf-8") as handle:

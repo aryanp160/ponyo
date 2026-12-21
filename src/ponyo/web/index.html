@@ -139,7 +139,7 @@
     <section class="intro">
       <div class="eyebrow">Live image compression experiment</div>
       <h2>One frame. Every codec.<br>Measured fairly.</h2>
-      <p>Capture a photo or choose an image. Ponyo first trains its image-specific model on every pixel of that frame, then Ponyo and established codecs encode the exact same decoded pixels for a side-by-side comparison.</p>
+      <p>Capture a photo or choose an image. Ponyo trains on every pixel, then compares its smallest complete codec output with the untrained and image-trained predictor candidates and established codecs.</p>
     </section>
 
     <main class="layout">
@@ -156,7 +156,7 @@
           <button class="button" id="stopCamera" disabled>Stop</button>
           <label class="upload"><span class="button">Choose image</span><input type="file" id="imagePicker" accept="image/*"></label>
         </div>
-        <p class="hint">One click does everything: Ponyo trains on every pixel in this image first, then compares its trained codec with the others. Camera frames and uploads stay on this computer.</p>
+        <p class="hint">One click does everything: Ponyo trains on every pixel, benchmarks both predictor paths, then chooses the smallest complete Ponyo bitstream. Camera frames and uploads stay on this computer.</p>
         <div class="preview-wrap" id="previewWrap">
           <div class="preview-label" id="previewLabel">Captured source frame</div>
           <img class="preview-img" id="preview" alt="Captured frame preview">
@@ -184,11 +184,11 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Codec</th><th>Type</th><th>Output size</th><th>Vs raw pixels</th><th>Time</th><th>File</th></tr></thead>
+              <thead><tr><th>Codec</th><th>Type</th><th>Output size</th><th>Vs raw pixels</th><th>Encode / decode</th><th>File</th></tr></thead>
               <tbody id="resultRows"></tbody>
             </table>
           </div>
-          <p class="footnote">Positive means smaller than the uncompressed pixel buffer. Negative means the compressed file is larger than that buffer. A lossy file is not pixel-identical.</p>
+          <p class="footnote">Positive means smaller than the uncompressed pixel buffer. Negative means the compressed file is larger than that buffer. A lossy file is not pixel-identical. Timings separate encoding from decoding; model training is reported separately.</p>
           <div class="method-note" id="trainingNote"><strong>Training:</strong> model training details will appear here.</div>
           <div class="method-note"><strong>Fair-input rule:</strong> every encoder starts from one normalized RGB/RGBA PNG. JPEG is an output option only; an uploaded JPEG is decoded first and is never used as the size baseline.</div>
         </div>
@@ -325,7 +325,9 @@
         ' pixels · ' + escapeText(training.epochs || 0) +
         ' epochs · ' + escapeText(training.device || "auto") +
         ' · model ' + formatBytes(training.model_bytes || 0) +
-        '. The trained model is embedded in Ponyo’s output file.';
+        ' · training ' + Number(training.training_seconds || 0).toFixed(2) + ' s · ' +
+        escapeText(training.objective || 'rate-aware objective') +
+        '. Auto Ponyo selects the smallest complete candidate; the trained predictor is shown separately for diagnosis.';
       document.getElementById("frameDimensions").textContent = data.width + " × " + data.height;
       document.getElementById("frameChannels").textContent = data.channels === 4 ? "RGBA · 4 channels" : "RGB · 3 channels";
       document.getElementById("rawSize").textContent = formatBytes(data.raw_pixel_bytes);
@@ -368,7 +370,7 @@
             '<td><span class="' + kindClass + '">' + escapeText(row.kind) + '</span></td>' +
             '<td class="size">' + (row.status === "ok" ? formatBytes(row.output_bytes) : "—") + '</td>' +
             '<td class="' + deltaClass + '">' + escapeText(delta) + '</td>' +
-            '<td class="muted">' + (row.status === "ok" ? row.elapsed_seconds.toFixed(2) + " s" : "—") + '</td>' +
+            '<td class="muted">' + (row.status === "ok" ? row.elapsed_seconds.toFixed(2) + " s enc · " + (row.decode_seconds == null ? "— dec" : row.decode_seconds.toFixed(2) + " s dec") : "—") + '</td>' +
             '<td>' + statusCell + '</td>';
           tbody.appendChild(tr);
         }

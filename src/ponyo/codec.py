@@ -1,4 +1,4 @@
-"""High-level Ponyo encoder and decoder."""
+"""High-level Ponyo encoder and decoder with size-driven candidate selection."""
 from __future__ import annotations
 
 import base64
@@ -12,21 +12,22 @@ import numpy as np
 from numpy.typing import NDArray
 from PIL import Image
 
-from .checkerboard import get_four_neighbor_context
-from .entropy import decode_bytes, encode_bytes
+from .checkerboard import get_four_neighbor_context, get_four_neighbor_contexts
+from .entropy import decode_bytes, decode_rice, encode_bytes, encode_rice
 from .errors import FormatError, IntegrityError
 from .learned import FourNeighborPredictor, LearnedPredictor, load_default_model, load_model
 from .predict import build_residuals, reconstruct, signed_to_unsigned, unsigned_to_signed
 from .transforms import inverse_pixels, transform_pixels
 
 MAGIC = b"PONY"
-VERSION = 4
-SUPPORTED_VERSIONS = {1, 2, 3, 4}
+VERSION = 5
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5}
 PREFIX = struct.Struct(">4sBI")
 MAX_HEADER = 1 << 20
 MAX_PIXELS = 100_000_000
 PALETTE_MAX_PIXELS = 1_000_000
 ARITHMETIC_MAX_BYTES = 256_000
+RICE_ENTROPY = "adaptive-rice-signed-v1"
 
 
 def _canonical(path: Path) -> tuple[NDArray[np.uint8], str]:
@@ -76,12 +77,7 @@ def _resolve_model(
 
 
 def _encode_stream(stream: bytes) -> tuple[bytes, str]:
-    """Choose between Ponyo arithmetic coding and DEFLATE.
-
-    DEFLATE combines LZ77-style backward references and Huffman coding.
-    For larger streams, skip the pure-Python arithmetic candidate to avoid
-    a severe runtime penalty; zlib's implementation is native.
-    """
+    """Choose between the byte arithmetic coder and native DEFLATE."""
     best_payload = zlib.compress(stream, level=9)
     best_name = "zlib-deflate-v1"
     if len(stream) <= ARITHMETIC_MAX_BYTES:
@@ -135,67 +131,102 @@ def _save_pixels(
     return digest
 
 
-def _checkerboard_prediction(
-    contexts: NDArray[np.int32],
-    model: FourNeighborPredictor,
-    channels: int,
-) -> tuple[int, ...]:
-    prediction = model.predict_four(contexts[:, :3])
-    if channels == 3:
-        return prediction
-    alpha_values = sorted(int(value) for value in contexts[:, 3])
-    alpha = (alpha_values[1] + alpha_values[2]) // 2
-    return (*prediction, alpha)
+def _alpha_prediction(contexts: np.ndarray) -> np.ndarray:
+    ordered = np.partition(contexts[:, :, 3], (1, 2), axis=1)
+    return ((ordered[:, 1] + ordered[:, 2]) // 2).astype(np.int32)
 
 
 def _encode_checkerboard(
     transformed: NDArray[np.int32], model: FourNeighborPredictor
-) -> bytes:
-    """Encode even pixels causally, then odd pixels with all four even neighbours."""
+) -> list[int]:
+    """Encode a checkerboard stream; v2 makes each scan row batchable."""
     height, width, channels = transformed.shape
     reconstructed = np.zeros_like(transformed, dtype=np.int32)
-    encoded_values = bytearray()
+    encoded_values: list[int] = []
 
     for parity in (0, 1):
         for y in range(height):
             first_x = (parity - y) & 1
-            for x in range(first_x, width, 2):
-                contexts = get_four_neighbor_context(reconstructed, y, x, parity)
-                prediction = _checkerboard_prediction(contexts, model, channels)
-                for channel in range(channels):
-                    actual = int(transformed[y, x, channel])
-                    residual = actual - prediction[channel]
-                    encoded_values.extend(_varint(signed_to_unsigned(residual)))
-                    reconstructed[y, x, channel] = actual
-
-    return bytes(encoded_values)
+            xs = np.arange(first_x, width, 2, dtype=np.int64)
+            if not len(xs):
+                continue
+            if model.batchable:
+                ys = np.full(len(xs), y, dtype=np.int64)
+                contexts = get_four_neighbor_contexts(
+                    reconstructed, ys, xs, parity, model.model_format
+                )
+                predictions = model.predict_four_batch(contexts[:, :, :3])
+                if channels == 4:
+                    predictions = np.column_stack((predictions, _alpha_prediction(contexts)))
+                actual = transformed[y, xs, :]
+                mapped = np.where(actual >= predictions, 2 * (actual - predictions),
+                                  -2 * (actual - predictions) - 1)
+                encoded_values.extend(int(value) for value in mapped.ravel())
+                reconstructed[y, xs, :] = actual
+            else:
+                for x in xs:
+                    contexts = get_four_neighbor_context(
+                        reconstructed, y, int(x), parity, model.model_format
+                    )
+                    prediction = model.predict_four(contexts[:, :3])
+                    if channels == 4:
+                        alpha = sorted(int(value) for value in contexts[:, 3])
+                        prediction = (*prediction, (alpha[1] + alpha[2]) // 2)
+                    for channel in range(channels):
+                        actual = int(transformed[y, x, channel])
+                        encoded_values.append(signed_to_unsigned(actual - prediction[channel]))
+                        reconstructed[y, x, channel] = actual
+    return encoded_values
 
 
 def _decode_checkerboard(
-    stream: bytes,
+    values: list[int],
     width: int,
     height: int,
     channels: int,
     model: FourNeighborPredictor,
 ) -> NDArray[np.int32]:
-    """Reconstruct the same two checkerboard passes used by the encoder."""
+    """Reconstruct the deterministic two-pass checkerboard stream."""
     count = width * height * channels
-    values = _decode_varints(stream, count)
+    if len(values) != count:
+        raise FormatError("checkerboard residual count mismatch")
     reconstructed = np.zeros((height, width, channels), dtype=np.int32)
     value_index = 0
 
     for parity in (0, 1):
         for y in range(height):
             first_x = (parity - y) & 1
-            for x in range(first_x, width, 2):
-                contexts = get_four_neighbor_context(reconstructed, y, x, parity)
-                prediction = _checkerboard_prediction(contexts, model, channels)
-                for channel in range(channels):
-                    reconstructed[y, x, channel] = (
-                        prediction[channel] + unsigned_to_signed(values[value_index])
+            xs = np.arange(first_x, width, 2, dtype=np.int64)
+            if not len(xs):
+                continue
+            if model.batchable:
+                ys = np.full(len(xs), y, dtype=np.int64)
+                contexts = get_four_neighbor_contexts(
+                    reconstructed, ys, xs, parity, model.model_format
+                )
+                predictions = model.predict_four_batch(contexts[:, :, :3])
+                if channels == 4:
+                    predictions = np.column_stack((predictions, _alpha_prediction(contexts)))
+                amount = len(xs) * channels
+                unsigned = np.asarray(values[value_index:value_index + amount], dtype=np.int64)
+                residuals = np.where(unsigned % 2 == 0, unsigned // 2,
+                                     -(unsigned // 2) - 1).reshape(len(xs), channels)
+                reconstructed[y, xs, :] = predictions + residuals.astype(np.int32)
+                value_index += amount
+            else:
+                for x in xs:
+                    contexts = get_four_neighbor_context(
+                        reconstructed, y, int(x), parity, model.model_format
                     )
-                    value_index += 1
-
+                    prediction = model.predict_four(contexts[:, :3])
+                    if channels == 4:
+                        alpha = sorted(int(value) for value in contexts[:, 3])
+                        prediction = (*prediction, (alpha[1] + alpha[2]) // 2)
+                    for channel in range(channels):
+                        reconstructed[y, x, channel] = (
+                            prediction[channel] + unsigned_to_signed(values[value_index])
+                        )
+                        value_index += 1
     if value_index != count:
         raise FormatError("checkerboard residual count mismatch")
     return reconstructed
@@ -205,7 +236,16 @@ def encode_image(
     source: str | Path,
     destination: str | Path,
     model_path: str | Path | None = None,
+    *,
+    force_coding_mode: str | None = None,
+    candidate_paths: dict[str, str | Path] | None = None,
 ) -> dict[str, object]:
+    """Encode using the smallest complete candidate unless a diagnostic mode is requested.
+
+    force_coding_mode is for benchmark diagnostics only: predictive, checkerboard-4n,
+    or palette. candidate_paths optionally writes already-computed candidates for reports,
+    avoiding a second full encode pass. Normal encoding compares complete sizes including headers.
+    """
     src, dst = Path(source), Path(destination)
     pixels, mode = _canonical(src)
     height, width, channels = pixels.shape
@@ -215,124 +255,139 @@ def encode_image(
     digest = hashlib.sha256(pixels.tobytes()).hexdigest()
     model = _resolve_model(model_path)
     transformed, transform = transform_pixels(pixels)
+    candidates: dict[str, tuple[dict[str, object], bytes, int]] = {}
 
-    # Candidate A: established Ponyo causal predictor (legacy learned model optional).
+    # Candidate A: established causal predictor (a legacy model remains supported).
     legacy_model = model if isinstance(model, LearnedPredictor) else None
     residuals, modes = build_residuals(transformed, model=legacy_model)
     raw_values = b"".join(_varint(int(value)) for value in residuals.ravel())
     predictive_stream = raw_values + modes.tobytes()
     predictive_payload, predictive_entropy = _encode_stream(predictive_stream)
     predictive_header: dict[str, object] = {
-        "width": width,
-        "height": height,
-        "mode": mode,
-        "channels": channels,
-        "transform": transform,
-        "coding_mode": "predictive",
+        "width": width, "height": height, "mode": mode, "channels": channels,
+        "transform": transform, "coding_mode": "predictive",
         "predictor": "learned-causal-mlp-v2" if legacy_model is not None else "adaptive-causal-v2",
-        "samples": height * width * channels,
-        "value_bytes": len(raw_values),
-        "raw_bytes": len(predictive_stream),
-        "pixel_sha256": digest,
+        "samples": height * width * channels, "value_bytes": len(raw_values),
+        "raw_bytes": len(predictive_stream), "pixel_sha256": digest,
         "entropy": predictive_entropy,
         "learned_model": legacy_model.to_dict() if legacy_model is not None else None,
     }
-    predictive_size = (
-        PREFIX.size
-        + len(_serialise_header(predictive_header))
-        + len(predictive_payload)
-    )
+    predictive_size = PREFIX.size + len(_serialise_header(predictive_header)) + len(predictive_payload)
+    candidates["predictive"] = (predictive_header, predictive_payload, predictive_size)
 
-    best_header = predictive_header
-    best_payload = predictive_payload
-    best_size = predictive_size
-    coding_mode = "predictive"
-
-    # Candidate B: one-image-trained four-neighbour ML predictor in checkerboard passes.
+    # Candidate B: image-trained predictor. Compare Rice and DEFLATE using
+    # complete container sizes, including the differing entropy/raw-length headers.
     if isinstance(model, FourNeighborPredictor):
-        checkerboard_stream = _encode_checkerboard(transformed, model)
-        checkerboard_payload, checkerboard_entropy = _encode_stream(checkerboard_stream)
-        checkerboard_header: dict[str, object] = {
-            "width": width,
-            "height": height,
-            "mode": mode,
-            "channels": channels,
-            "transform": transform,
-            "coding_mode": "checkerboard-4n",
-            "predictor": "single-image-four-neighbour-mlp-v1",
-            "samples": height * width * channels,
-            "raw_bytes": len(checkerboard_stream),
-            "pixel_sha256": digest,
-            "entropy": checkerboard_entropy,
-            "learned_model": model.to_dict(),
-        }
-        checkerboard_size = (
-            PREFIX.size
-            + len(_serialise_header(checkerboard_header))
-            + len(checkerboard_payload)
+        checkerboard_values = _encode_checkerboard(transformed, model)
+        rice_payload = encode_rice(checkerboard_values, channels)
+        varint_stream = b"".join(_varint(value) for value in checkerboard_values)
+        fallback_payload, fallback_entropy = _encode_stream(varint_stream)
+        predictor_name = (
+            "single-image-four-neighbour-mlp-v2" if model.batchable
+            else "single-image-four-neighbour-mlp-v1"
         )
-        # An explicitly supplied model must be used; a default model is selected
-        # only when its complete encoded file is smaller than the baseline.
-        if model_path is not None or checkerboard_size < best_size:
-            best_header = checkerboard_header
-            best_payload = checkerboard_payload
-            best_size = checkerboard_size
-            coding_mode = "checkerboard-4n"
+        header_common: dict[str, object] = {
+            "width": width, "height": height, "mode": mode, "channels": channels,
+            "transform": transform, "coding_mode": "checkerboard-4n",
+            "predictor": predictor_name, "samples": height * width * channels,
+            "pixel_sha256": digest, "learned_model": model.to_dict(),
+        }
+        rice_header = {
+            **header_common,
+            "raw_bytes": len(checkerboard_values),
+            "entropy": RICE_ENTROPY,
+        }
+        fallback_header = {
+            **header_common,
+            "raw_bytes": len(varint_stream),
+            "entropy": fallback_entropy,
+        }
+        rice_size = PREFIX.size + len(_serialise_header(rice_header)) + len(rice_payload)
+        fallback_size = (
+            PREFIX.size + len(_serialise_header(fallback_header)) + len(fallback_payload)
+        )
+        if rice_size < fallback_size:
+            checkerboard_header, checkerboard_payload, checkerboard_size = (
+                rice_header, rice_payload, rice_size
+            )
+        else:
+            checkerboard_header, checkerboard_payload, checkerboard_size = (
+                fallback_header, fallback_payload, fallback_size
+            )
+        candidates["checkerboard-4n"] = (
+            checkerboard_header, checkerboard_payload, checkerboard_size
+        )
 
-    # Candidate C: exact palette indexing for images with at most 256 colours.
-    if model_path is None and height * width <= PALETTE_MAX_PIXELS:
+    # Candidate C: exact palette-index representation, independent of model availability.
+    if height * width <= PALETTE_MAX_PIXELS:
         flat_pixels = pixels.reshape(-1, channels)
         palette, inverse = np.unique(flat_pixels, axis=0, return_inverse=True)
         if 1 <= len(palette) <= 256:
             index_stream = inverse.astype(np.uint8, copy=False).tobytes()
             palette_payload, palette_entropy = _encode_stream(index_stream)
             palette_header: dict[str, object] = {
-                "width": width,
-                "height": height,
-                "mode": mode,
-                "channels": channels,
-                "coding_mode": "palette",
-                "raw_bytes": len(index_stream),
-                "pixel_sha256": digest,
-                "entropy": palette_entropy,
+                "width": width, "height": height, "mode": mode, "channels": channels,
+                "coding_mode": "palette", "raw_bytes": len(index_stream),
+                "pixel_sha256": digest, "entropy": palette_entropy,
                 "palette_b64": base64.b64encode(
                     palette.astype(np.uint8).tobytes()
                 ).decode("ascii"),
             }
-            palette_size = (
-                PREFIX.size
-                + len(_serialise_header(palette_header))
-                + len(palette_payload)
+            palette_size = PREFIX.size + len(_serialise_header(palette_header)) + len(palette_payload)
+            candidates["palette"] = (palette_header, palette_payload, palette_size)
+
+    if force_coding_mode is not None:
+        if force_coding_mode not in candidates:
+            raise ValueError(
+                f"coding mode {force_coding_mode!r} is unavailable for this image/model"
             )
-            if palette_size < best_size:
-                best_header = palette_header
-                best_payload = palette_payload
-                best_size = palette_size
-                coding_mode = "palette"
+        selected_mode = force_coding_mode
+    else:
+        selected_mode = min(candidates, key=lambda key: candidates[key][2])
+    best_header, best_payload, best_size = candidates[selected_mode]
 
     dst.parent.mkdir(parents=True, exist_ok=True)
     header_bytes = _serialise_header(best_header)
-    dst.write_bytes(
-        PREFIX.pack(MAGIC, VERSION, len(header_bytes))
-        + header_bytes
-        + best_payload
-    )
+    dst.write_bytes(PREFIX.pack(MAGIC, VERSION, len(header_bytes)) + header_bytes + best_payload)
+
+    written_candidates: dict[str, str] = {}
+    for candidate_mode, candidate_destination in (candidate_paths or {}).items():
+        if candidate_mode not in candidates:
+            raise ValueError(
+                f"candidate output requested for unavailable mode {candidate_mode!r}"
+            )
+        if candidate_mode == selected_mode:
+            # The selected file already contains exactly this candidate.
+            written_candidates[candidate_mode] = str(dst)
+            continue
+        candidate_header, candidate_payload, _ = candidates[candidate_mode]
+        candidate_file = Path(candidate_destination).expanduser().resolve()
+        if candidate_file == dst.resolve():
+            raise ValueError("diagnostic candidate path must differ from the selected output")
+        candidate_file.parent.mkdir(parents=True, exist_ok=True)
+        candidate_header_bytes = _serialise_header(candidate_header)
+        candidate_file.write_bytes(
+            PREFIX.pack(MAGIC, VERSION, len(candidate_header_bytes))
+            + candidate_header_bytes
+            + candidate_payload
+        )
+        written_candidates[candidate_mode] = str(candidate_file)
+
+    candidate_sizes = {name: size for name, (_, _, size) in candidates.items()}
     return {
-        "width": width,
-        "height": height,
-        "input_bytes": src.stat().st_size,
-        "output_bytes": best_size,
-        "bits_per_pixel": best_size * 8 / (width * height),
+        "width": width, "height": height, "input_bytes": src.stat().st_size,
+        "output_bytes": best_size, "bits_per_pixel": best_size * 8 / (width * height),
         "sha256": digest,
         "learned_model": (
-            coding_mode == "checkerboard-4n"
-            or (legacy_model is not None and coding_mode == "predictive")
+            selected_mode == "checkerboard-4n"
+            or (legacy_model is not None and selected_mode == "predictive")
         ),
-        "coding_mode": coding_mode,
-        "entropy": best_header["entropy"],
+        "coding_mode": selected_mode, "entropy": best_header["entropy"],
+        "candidate_sizes": candidate_sizes,
+        "candidate_paths": written_candidates,
         "training_image_sha256": (
             model.training_image_sha256
-            if isinstance(model, FourNeighborPredictor) and coding_mode == "checkerboard-4n"
+            if isinstance(model, FourNeighborPredictor) and selected_mode == "checkerboard-4n"
             else None
         ),
     }
@@ -365,9 +420,7 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         height = int(header["height"])
         channels = int(header["channels"])
         if (
-            width <= 0
-            or height <= 0
-            or width * height > MAX_PIXELS
+            width <= 0 or height <= 0 or width * height > MAX_PIXELS
             or channels not in (3, 4)
             or header["mode"] != ("RGB" if channels == 3 else "RGBA")
         ):
@@ -380,6 +433,7 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
 
     coding_mode = str(header.get("coding_mode", "predictive"))
     sample_count = width * height * channels
+    entropy = str(header.get("entropy", "adaptive-arithmetic-32-v1"))
     if coding_mode == "palette":
         if file_version < 3 or raw_bytes != width * height:
             raise FormatError("invalid palette stream length or file version")
@@ -387,12 +441,36 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         if not 0 <= raw_bytes <= min(sample_count * 11, 1_000_000_000):
             raise FormatError("invalid predictive stream length")
     elif coding_mode == "checkerboard-4n":
-        if file_version < 4 or not 0 <= raw_bytes <= min(sample_count * 11, 1_000_000_000):
-            raise FormatError("invalid checkerboard stream length or file version")
+        if file_version < 4:
+            raise FormatError("invalid checkerboard stream version")
+        if entropy == RICE_ENTROPY:
+            if raw_bytes != sample_count:
+                raise FormatError("invalid Rice residual count")
+        elif not 0 <= raw_bytes <= min(sample_count * 11, 1_000_000_000):
+            raise FormatError("invalid checkerboard stream length")
     else:
         raise FormatError("unsupported Ponyo coding mode")
 
-    entropy = str(header.get("entropy", "adaptive-arithmetic-32-v1"))
+    if coding_mode == "checkerboard-4n" and entropy == RICE_ENTROPY:
+        try:
+            model_data = header.get("learned_model")
+            if model_data is None:
+                raise ValueError("missing embedded single-image model")
+            model = FourNeighborPredictor.from_dict(model_data)
+            values = decode_rice(payload, sample_count, channels)
+            samples = _decode_checkerboard(values, width, height, channels, model)
+            pixels = inverse_pixels(samples, str(header["transform"]))
+        except (KeyError, TypeError, ValueError, OverflowError, FormatError) as exc:
+            raise FormatError(f"invalid Rice checkerboard model or stream: {exc}") from exc
+        destination_path = Path(destination)
+        digest = _save_pixels(pixels, str(header.get("pixel_sha256", "")), destination_path)
+        return {
+            "width": width, "height": height, "sha256": digest,
+            "output": str(destination_path), "learned_model": True,
+            "coding_mode": "checkerboard-4n",
+            "training_image_sha256": model.training_image_sha256,
+        }
+
     stream = (
         _decode_stream(payload, raw_bytes, entropy)
         if file_version >= 3
@@ -418,16 +496,10 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         indices = np.frombuffer(stream, dtype=np.uint8)
         pixels = palette[indices].reshape((height, width, channels))
         destination_path = Path(destination)
-        digest = _save_pixels(
-            pixels, str(header.get("pixel_sha256", "")), destination_path
-        )
+        digest = _save_pixels(pixels, str(header.get("pixel_sha256", "")), destination_path)
         return {
-            "width": width,
-            "height": height,
-            "sha256": digest,
-            "output": str(destination_path),
-            "learned_model": False,
-            "coding_mode": "palette",
+            "width": width, "height": height, "sha256": digest,
+            "output": str(destination_path), "learned_model": False, "coding_mode": "palette",
         }
 
     if coding_mode == "checkerboard-4n":
@@ -436,20 +508,16 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
             if model_data is None:
                 raise ValueError("missing embedded single-image model")
             model = FourNeighborPredictor.from_dict(model_data)
-            samples = _decode_checkerboard(stream, width, height, channels, model)
+            values = _decode_varints(stream, sample_count)
+            samples = _decode_checkerboard(values, width, height, channels, model)
             pixels = inverse_pixels(samples, str(header["transform"]))
         except (KeyError, TypeError, ValueError, OverflowError, FormatError) as exc:
             raise FormatError(f"invalid checkerboard model or stream: {exc}") from exc
         destination_path = Path(destination)
-        digest = _save_pixels(
-            pixels, str(header.get("pixel_sha256", "")), destination_path
-        )
+        digest = _save_pixels(pixels, str(header.get("pixel_sha256", "")), destination_path)
         return {
-            "width": width,
-            "height": height,
-            "sha256": digest,
-            "output": str(destination_path),
-            "learned_model": True,
+            "width": width, "height": height, "sha256": digest,
+            "output": str(destination_path), "learned_model": True,
             "coding_mode": "checkerboard-4n",
             "training_image_sha256": model.training_image_sha256,
         }
@@ -457,10 +525,7 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
     try:
         count = int(header["samples"])
         value_bytes = int(header["value_bytes"])
-        if (
-            count != sample_count
-            or not 0 <= value_bytes <= raw_bytes <= count * 11
-        ):
+        if count != sample_count or not 0 <= value_bytes <= raw_bytes <= count * 11:
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
         raise FormatError("invalid dimensions or lengths") from exc
@@ -491,15 +556,10 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
         raise FormatError("invalid reconstructed samples") from exc
 
     destination_path = Path(destination)
-    digest = _save_pixels(
-        pixels, str(header.get("pixel_sha256", "")), destination_path
-    )
+    digest = _save_pixels(pixels, str(header.get("pixel_sha256", "")), destination_path)
     return {
-        "width": width,
-        "height": height,
-        "sha256": digest,
-        "output": str(destination_path),
-        "learned_model": model is not None,
+        "width": width, "height": height, "sha256": digest,
+        "output": str(destination_path), "learned_model": model is not None,
         "coding_mode": "predictive",
     }
 
@@ -507,8 +567,6 @@ def decode_image(source: str | Path, destination: str | Path) -> dict[str, objec
 def inspect_file(source: str | Path) -> dict[str, object]:
     header, payload, file_version = _load(source)
     return {
-        "version": file_version,
-        "file_bytes": Path(source).stat().st_size,
-        "payload_bytes": len(payload),
-        "header": header,
+        "version": file_version, "file_bytes": Path(source).stat().st_size,
+        "payload_bytes": len(payload), "header": header,
     }
