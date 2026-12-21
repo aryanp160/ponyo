@@ -20,8 +20,8 @@ from .predict import build_residuals, reconstruct, signed_to_unsigned, unsigned_
 from .transforms import inverse_pixels, transform_pixels
 
 MAGIC = b"PONY"
-VERSION = 4
-SUPPORTED_VERSIONS = {1, 2, 3, 4}
+VERSION = 5
+SUPPORTED_VERSIONS = {1, 2, 3, 4, 5}
 PREFIX = struct.Struct(">4sBI")
 MAX_HEADER = 1 << 20
 MAX_PIXELS = 100_000_000

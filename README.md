@@ -213,12 +213,13 @@ ponyo inspect output.ponyo
 ponyo benchmark ./images --output results.csv
 ```
 
-## Hybrid codec v4
+## Hybrid codec v5
 
-Version 4 evaluates complete encoded candidates, including their container
+Version 5 evaluates complete encoded candidates, including their container
 headers, and stores the smallest. Its image-trained checkerboard path compares
 adaptive Rice residual coding against the existing byte-stream DEFLATE/arithmetic
-candidate.
+candidate. Version 5 is used so older v4 decoders reject the new Rice stream
+rather than misinterpreting it; the new decoder continues to read v1–v4 files.
 
 - **Predictive path:** reversible YCoCg-R plus the existing optional trained
   9-32-3 integer MLP predictor. The residual stream is encoded with whichever
@@ -234,9 +235,9 @@ candidate.
 The image-trained candidate embeds its fixed-point model. Palette mode is
 deliberately non-ML because exact palette indexes are more efficient for
 low-colour images. All modes are lossless and verified by the stored SHA-256
-pixel digest. Ponyo continues to read legacy versions 1–3 and the earlier v4
-single-image model format; new containers remain v4 with the new model-format
-identifier and Rice stream marker.
+pixel digest. Ponyo continues to read legacy container versions 1–4, including the original
+v4 single-image model format; new containers use version 5 with the new
+model-format identifier and Rice stream marker.
 
 The benchmark reference remains the same: width × height × channels bytes for
 the original decoded RGB/RGBA pixel buffer. Do not change the baseline to an
