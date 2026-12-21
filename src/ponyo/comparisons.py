@@ -1,4 +1,4 @@
-"""Run Ponyo and conventional image encoders against the same source image."""
+"""Run Ponyo and conventional image encoders against identical decoded pixels."""
 from __future__ import annotations
 
 import csv
@@ -62,7 +62,7 @@ def _run_cjxl(
     source: Path,
     target: Path,
     distance: float,
-    lossless_jpeg: bool,
+    lossless_jpeg: bool = False,
 ) -> None:
     command = [
         executable,
@@ -91,13 +91,15 @@ def compress_and_compare(
     output_dir: str | Path | None = None,
     progress: ProgressCallback | None = None,
 ) -> list[CompressionResult]:
-    """Compress one image with Ponyo and common formats, writing every output."""
+    """Encode one decoded pixel buffer with every codec and compare to its raw size.
+
+    The reference is width * height * channels bytes, not the size of the source
+    JPEG/PNG/WebP container. Every encoder receives the same normalized RGB/RGBA
+    PNG, avoiding unfair comparisons against an already-compressed JPEG input.
+    """
     src = Path(source).expanduser().resolve()
     if not src.is_file():
         raise FileNotFoundError(src)
-    original_bytes = src.stat().st_size
-    if original_bytes <= 0:
-        raise ValueError("source file is empty")
 
     destination_dir = (
         Path(output_dir).expanduser().resolve()
@@ -111,20 +113,26 @@ def compress_and_compare(
             raise ValueError("Animated images are not supported; use a single-frame image.")
         has_alpha = "A" in opened.getbands() or opened.info.get("transparency") is not None
         image = opened.convert("RGBA" if has_alpha else "RGB")
-        png_source = (
-            opened.copy()
-            if opened.mode in ("1", "L", "LA", "P", "RGB", "RGBA", "I;16")
-            else image.copy()
-        )
+
+    width, height = image.size
+    channels = len(image.getbands())
+    raw_pixel_bytes = width * height * channels
+
+    # A shared lossless PNG source ensures every codec sees identical RGB/RGBA pixels.
+    canonical_source = destination_dir / f"{src.stem}_comparison_source.png"
+    image.save(canonical_source, format="PNG", compress_level=0)
 
     rows = [
         CompressionResult(
-            method="Original",
+            method="Raw pixels",
             kind="Reference",
-            output_path=str(src),
-            output_bytes=original_bytes,
+            output_path=str(canonical_source),
+            output_bytes=raw_pixel_bytes,
             reduction_percent=0.0,
-            detail="Baseline file size",
+            detail=(
+                f"Uncompressed {width} × {height} × {channels} RGB/RGBA pixel buffer; "
+                "all codecs receive these exact decoded pixels."
+            ),
         )
     ]
 
@@ -151,14 +159,14 @@ def compress_and_compare(
         try:
             detail = ""
             if method == "Ponyo":
-                stats = encode_image(src, target)
+                stats = encode_image(canonical_source, target)
                 detail = (
                     "Trained predictor embedded"
                     if stats.get("learned_model")
                     else "Reference predictor"
                 )
             elif method == "PNG optimized":
-                png_source.save(target, format="PNG", optimize=True, compress_level=9)
+                image.save(target, format="PNG", optimize=True, compress_level=9)
                 detail = "Pixel-exact"
             elif method == "WebP lossless":
                 image.save(target, format="WEBP", lossless=True, quality=100, method=6, exact=True)
@@ -173,23 +181,24 @@ def compress_and_compare(
                 else:
                     jpeg_image = image.convert("RGB")
                 jpeg_image.save(target, format="JPEG", quality=85, optimize=True, progressive=True)
-                detail = "Lossy; transparency is composited on white"
+                detail = "Lossy; quality setting 85; transparency is composited on white"
             elif method == "TIFF LZW":
                 image.save(target, format="TIFF", compression="tiff_lzw")
                 detail = "Pixel-exact"
             elif method == "JPEG XL lossless":
                 if cjxl is None:
                     raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
-                _run_cjxl(cjxl, src, target, distance=0.0, lossless_jpeg=True)
+                _run_cjxl(cjxl, canonical_source, target, distance=0.0)
                 detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
             elif method == "JPEG XL distance 1.0":
                 if cjxl is None:
                     raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
-                _run_cjxl(cjxl, src, target, distance=1.0, lossless_jpeg=False)
+                _run_cjxl(cjxl, canonical_source, target, distance=1.0)
                 detail = "libjxl cjxl; --distance=1.0 (lossy)"
+
             elapsed = time.perf_counter() - started
             _save_result(
-                rows, method, kind, target, original_bytes, elapsed_seconds=elapsed, detail=detail
+                rows, method, kind, target, raw_pixel_bytes, elapsed_seconds=elapsed, detail=detail
             )
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
             elapsed = time.perf_counter() - started
