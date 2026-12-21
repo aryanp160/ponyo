@@ -77,7 +77,7 @@ def _aggregate(
         "max_saved_percent": max(reductions) if reductions else "",
         "mean_output_bytes": statistics.fmean(output_sizes) if output_sizes else "",
         "mean_encode_seconds": statistics.fmean(times) if times else "",
-        "images_smaller_than_original": sum(value > 0 for value in reductions),
+        "images_smaller_than_raw_pixels": sum(value > 0 for value in reductions),
         "lossless_best_size_wins": wins,
     }
 
@@ -126,7 +126,7 @@ def evaluate_dataset(
                 )
                 image_rows.append(row)
                 serialised.append(row)
-                if result.method != "Original":
+                if result.method != "Raw pixels":
                     per_genre[(genre, result.method)].append(row)
 
             lossless = [
@@ -151,7 +151,7 @@ def evaluate_dataset(
             writer.writerow({field: row.get(field, "") for field in fields})
 
     summary_rows: list[dict[str, Any]] = []
-    all_methods = sorted({row["method"] for row in image_rows if row["method"] != "Original"})
+    all_methods = sorted({row["method"] for row in image_rows if row["method"] != "Raw pixels"})
     for genre in genres:
         for method in all_methods:
             rows = per_genre.get((genre, method), [])
@@ -205,11 +205,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.limit_per_genre is not None and args.limit_per_genre < 1:
         parser.error("--limit-per-genre must be at least 1")
-    image_rows, summary_rows = evaluate_dataset(
+    image_rows, _summary_rows = evaluate_dataset(
         args.dataset, args.output, args.limit_per_genre
     )
     print(
-        f"\nEvaluated {sum(1 for row in image_rows if row['method'] == 'Original')} images. "
+        f"\nEvaluated {sum(1 for row in image_rows if row['method'] == 'Raw pixels')} images. "
         f"Summary: {args.output.resolve() / 'genre-summary.csv'}"
     )
     print("JPEG XL is included when cjxl is installed; unavailable codecs are recorded, not skipped.")

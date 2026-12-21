@@ -1,11 +1,17 @@
 """Ponyo command-line interface."""
 from __future__ import annotations
-import csv,json,time,tempfile
+
+import csv
+import json
+import tempfile
+import time
 from pathlib import Path
+
+import numpy as np
 import typer
 from PIL import Image
-import numpy as np
-from .codec import encode_image,decode_image,inspect_file
+
+from .codec import decode_image, encode_image, inspect_file
 
 app=typer.Typer(no_args_is_help=True,help="Ponyo lossless image codec")
 

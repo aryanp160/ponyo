@@ -4,7 +4,7 @@ Ponyo is a lossless image codec with a trainable causal predictor and a desktop 
 
 ## Desktop app
 
-The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the original.
+The app accepts an image by drag-and-drop or file picker. It writes all result files to a comparison folder beside the source image (or to a folder you choose), then shows output size and percentage saved relative to the uncompressed decoded pixel buffer. Every codec receives the same normalized RGB/RGBA pixels.
 
 Methods included:
 - Ponyo (lossless; uses the locally installed trained model when present)
@@ -16,7 +16,7 @@ Methods included:
 - JPEG XL at distance 1.0 (lossy)
 - JPEG quality 85 (lossy)
 
-A positive percentage means the result is smaller than the original. A negative percentage means it is larger. Lossy formats can alter image pixels; compare the labels, not just the percentages. Ponyo supports RGB/RGBA still images. Animated formats are not supported.
+A positive percentage means the result is smaller than the uncompressed pixel buffer. A negative percentage means it is larger. The baseline is width × height × channels bytes, not the size of an input JPEG or PNG container. Lossy formats can alter image pixels; compare the labels, not just the percentages. Ponyo supports RGB/RGBA still images. Animated formats are not supported.
 
 ### macOS (Apple silicon / M-series)
 
@@ -41,6 +41,29 @@ python -m venv .venv
 pip install -e '.[desktop]'
 ponyo-gui
 ```
+
+## Browser camera demo
+
+Ponyo also includes a responsive browser interface. It can use a laptop webcam or a phone's front/rear camera, capture a still frame, and show a codec comparison table with output sizes, size change versus raw pixels, encode time, and downloadable outputs. An image picker is available as a fallback.
+
+Install and launch from the repository root:
+
+```bash
+python -m pip install -e ".[web]"
+ponyo-web
+```
+
+Open http://127.0.0.1:8765 and press **Enable camera**. Allow the browser permission, then choose **Capture & compare**. The browser exports the captured video frame as PNG; this is a lossless PNG representation of the browser's decoded camera frame, not a sensor RAW/DNG capture. Image uploads are also decoded and normalized to RGB/RGBA pixels before encoding.
+
+For a phone to access the app running on another computer, bind it to the local network and provide a trusted HTTPS certificate:
+
+```bash
+ponyo-web --host 0.0.0.0 --port 8765 --ssl-certfile cert.pem --ssl-keyfile key.pem
+```
+
+Open the computer's HTTPS address on the phone. Browser camera permission generally requires HTTPS (except localhost). Do not expose this unauthenticated development server to the public internet; use it only on a trusted network.
+
+**Fair comparison rule:** the benchmark reference is width × height × channels bytes for the decoded RGB/RGBA frame. Every codec receives one normalized PNG containing those exact pixels. This avoids comparing a new lossless file against an already-compressed JPEG input. Lossless methods preserve the pixels; lossy methods are reported separately and may change them. JPEG XL rows are marked unavailable when `cjxl` is not installed.
 
 ## Train the learned predictor
 

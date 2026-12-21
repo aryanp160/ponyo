@@ -17,7 +17,7 @@ def test_genre_evaluation_creates_per_image_and_summary_reports(tmp_path: Path):
     output = tmp_path / "evaluation"
     image_rows, summary_rows = evaluate_dataset(dataset, output)
 
-    assert len([row for row in image_rows if row["method"] == "Original"]) == 2
+    assert len([row for row in image_rows if row["method"] == "Raw pixels"]) == 2
     assert {row["genre"] for row in image_rows} == {"food", "transport"}
     assert (output / "image-results.csv").is_file()
     assert (output / "genre-summary.csv").is_file()

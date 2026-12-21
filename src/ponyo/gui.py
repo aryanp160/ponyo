@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, QUrl, Signal, Qt
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QPushButton,
     QProgressBar,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -57,7 +57,7 @@ class DropArea(QFrame):
         layout.addWidget(title)
         layout.addWidget(subtitle)
 
-    def dragEnterEvent(self, event) -> None:  # noqa: N802
+    def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
         else:
@@ -88,7 +88,7 @@ class CompressionWorker(QObject):
                 self.source, self.output_dir, progress=self.progress.emit
             )
             self.finished.emit(results)
-        except Exception as exc:  # surface user-facing file / codec errors
+        except Exception as exc:  # noqa: BLE001 - surface unexpected worker failures in the UI
             self.failed.emit(str(exc))
 
 
@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Method", "Type", "Output size", "Saved vs original", "Encode time", "Result"]
+            ["Method", "Type", "Output size", "Saved vs raw pixels", "Encode time", "Result"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -190,8 +190,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.table, 1)
 
         note = QLabel(
-            "Positive % means a smaller file. Negative % means the result is larger. "
-            "Lossy methods trade image fidelity for size; lossless methods preserve pixels."
+            "Positive % means a smaller file than the uncompressed pixel buffer. Negative % means it is larger. "
+            "Lossy methods trade image fidelity for size; lossless methods preserve pixels. Every codec receives identical decoded RGB/RGBA pixels."
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
