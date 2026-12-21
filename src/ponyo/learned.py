@@ -53,7 +53,7 @@ class LearnedPredictor:
             raise ValueError("invalid output layer shape")
 
     @classmethod
-    def from_json(cls, path: str | Path) -> "LearnedPredictor":
+    def from_json(cls, path: str | Path) -> LearnedPredictor:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         return cls.from_dict(data)
 
