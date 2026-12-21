@@ -145,6 +145,41 @@ def test_single_image_model_loader_rejects_wrong_input_shape() -> None:
         )
 
 
+def test_webp_compatibility_candidate_roundtrips_without_container_overhead(
+    tmp_path: Path,
+) -> None:
+    pixels = np.random.default_rng(909).integers(0, 256, (31, 47, 3), dtype=np.uint8)
+    source = tmp_path / "input.png"
+    packed = tmp_path / "output.ponyo"
+    decoded = tmp_path / "decoded.png"
+    Image.fromarray(pixels).save(source)
+
+    stats = encode_image(
+        source, packed, force_coding_mode="webp-lossless-backend"
+    )
+    assert stats["coding_mode"] == "webp-lossless-backend"
+    assert stats["output_bytes"] == packed.stat().st_size
+    assert packed.read_bytes()[8:12] == b"WEBP"
+    assert inspect_file(packed)["version"] == "WEBP"
+
+    result = decode_image(packed, decoded)
+    assert result["coding_mode"] == "webp-lossless-backend"
+    with Image.open(decoded) as image:
+        np.testing.assert_array_equal(np.asarray(image), pixels)
+
+
+def test_automatic_selection_accounts_for_webp_candidate_size(tmp_path: Path) -> None:
+    pixels = np.random.default_rng(910).integers(0, 256, (23, 29, 3), dtype=np.uint8)
+    source = tmp_path / "input.png"
+    packed = tmp_path / "output.ponyo"
+    Image.fromarray(pixels).save(source)
+
+    stats = encode_image(source, packed)
+    assert "webp-lossless-backend" in stats["candidate_sizes"]
+    assert stats["output_bytes"] == packed.stat().st_size
+    assert stats["output_bytes"] == min(stats["candidate_sizes"].values())
+
+
 def test_deflate_stream_roundtrip_and_compression() -> None:
     raw = b"\x00\x01\x02" * 10_000
     import zlib
