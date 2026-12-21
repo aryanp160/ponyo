@@ -238,11 +238,13 @@ def encode_image(
     model_path: str | Path | None = None,
     *,
     force_coding_mode: str | None = None,
+    candidate_paths: dict[str, str | Path] | None = None,
 ) -> dict[str, object]:
     """Encode using the smallest complete candidate unless a diagnostic mode is requested.
 
     force_coding_mode is for benchmark diagnostics only: predictive, checkerboard-4n,
-    or palette. Normal encoding always compares the full file sizes including headers.
+    or palette. candidate_paths optionally writes already-computed candidates for reports,
+    avoiding a second full encode pass. Normal encoding compares complete sizes including headers.
     """
     src, dst = Path(source), Path(destination)
     pixels, mode = _canonical(src)
@@ -334,6 +336,30 @@ def encode_image(
     dst.parent.mkdir(parents=True, exist_ok=True)
     header_bytes = _serialise_header(best_header)
     dst.write_bytes(PREFIX.pack(MAGIC, VERSION, len(header_bytes)) + header_bytes + best_payload)
+
+    written_candidates: dict[str, str] = {}
+    for candidate_mode, candidate_destination in (candidate_paths or {}).items():
+        if candidate_mode not in candidates:
+            raise ValueError(
+                f"candidate output requested for unavailable mode {candidate_mode!r}"
+            )
+        if candidate_mode == selected_mode:
+            # The selected file already contains exactly this candidate.
+            written_candidates[candidate_mode] = str(dst)
+            continue
+        candidate_header, candidate_payload, _ = candidates[candidate_mode]
+        candidate_file = Path(candidate_destination).expanduser().resolve()
+        if candidate_file == dst.resolve():
+            raise ValueError("diagnostic candidate path must differ from the selected output")
+        candidate_file.parent.mkdir(parents=True, exist_ok=True)
+        candidate_header_bytes = _serialise_header(candidate_header)
+        candidate_file.write_bytes(
+            PREFIX.pack(MAGIC, VERSION, len(candidate_header_bytes))
+            + candidate_header_bytes
+            + candidate_payload
+        )
+        written_candidates[candidate_mode] = str(candidate_file)
+
     candidate_sizes = {name: size for name, (_, _, size) in candidates.items()}
     return {
         "width": width, "height": height, "input_bytes": src.stat().st_size,
@@ -345,6 +371,7 @@ def encode_image(
         ),
         "coding_mode": selected_mode, "entropy": best_header["entropy"],
         "candidate_sizes": candidate_sizes,
+        "candidate_paths": written_candidates,
         "training_image_sha256": (
             model.training_image_sha256
             if isinstance(model, FourNeighborPredictor) and selected_mode == "checkerboard-4n"

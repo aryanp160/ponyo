@@ -241,7 +241,7 @@ def compress_and_compare(
                 detail = "libjxl cjxl; --distance=0 (mathematically lossless)"
             elif method == "JPEG XL distance 1.0":
                 if cjxl is None:
-                    raise RuntimeError("cjxl not installed; install libjxl to enable JPEG XL")
+                    raise RuntimeError(JXL_MISSING_MESSAGE)
                 _run_cjxl(cjxl, canonical_source, target, distance=1.0)
                 detail = "libjxl cjxl; --distance=1.0 (lossy)"
 
