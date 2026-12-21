@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from PIL import Image, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
-from .comparisons import CompressionResult, compress_and_compare
+from .comparisons import compress_and_compare
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 MAX_IMAGE_PIXELS = 20_000_000
