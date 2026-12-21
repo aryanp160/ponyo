@@ -164,8 +164,10 @@ def compress_and_compare(
                 entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
                 if coding_mode == "palette":
                     detail = f"Lossless palette-index coding; {entropy}"
+                elif coding_mode == "checkerboard-4n":
+                    detail = f"Single-image four-neighbour ML predictor; {entropy}"
                 elif stats.get("learned_model"):
-                    detail = f"Trained predictor embedded; {entropy}"
+                    detail = f"Legacy trained predictor; {entropy}"
                 else:
                     detail = f"Reference predictor; {entropy}"
             elif method == "PNG optimized":

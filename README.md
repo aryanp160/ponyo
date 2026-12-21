@@ -65,34 +65,65 @@ Open the computer's HTTPS address on the phone. Browser camera permission genera
 
 **Fair comparison rule:** the benchmark reference is width × height × channels bytes for the decoded RGB/RGBA frame. Every codec receives one normalized PNG containing those exact pixels. This avoids comparing a new lossless file against an already-compressed JPEG input. Lossless methods preserve the pixels; lossy methods are reported separately and may change them. JPEG XL rows are marked unavailable when `cjxl` is not installed.
 
-## Train the learned predictor
+## Train the predictor on one image
 
-The M-series Mac can train with PyTorch's Apple Metal (MPS) backend. Install the ML extra, put training images in a folder, then run:
+Ponyo now uses **single-image adaptive training**. Give the trainer one captured
+or uploaded image file, not a folder of hundreds of images. It trains on every
+pixel in that image and exports one fixed-point 12-32-3 model.
 
-```bash
-pip install -e '.[ml]'
-python scripts/train_model.py /path/to/training-images --epochs 20 --device mps
-mkdir -p ~/.ponyo
-cp artifacts/model.json ~/.ponyo/model.json
+Install PyTorch and train from the repository root:
+
+```powershell
+python -m pip install -e ".[ml]"
+python .\\scripts\\train_model.py "D:\\path\\to\\captured-frame.png" --epochs 10 --device auto
+New-Item -ItemType Directory -Force "$HOME\\.ponyo" | Out-Null
+Copy-Item ".\\artifacts\\model.json" "$HOME\\.ponyo\\model.json" -Force
 ```
 
-Use `--device auto` to select MPS, CUDA, or CPU automatically. The script reserves image files for validation, samples causal 64x64 patches, trains a small 9-32-3 predictor, and exports fixed-point Q8.8 weights. The GUI and CLI automatically use `~/.ponyo/model.json` when it exists. Each encoded `.ponyo` file embeds the quantized weights, so its decoder does not need the separate training checkpoint.
+On an Apple-silicon Mac, `--device auto` selects MPS when available. The
+trainer accepts one still image, transforms it to YCoCg-R, and uses every pixel
+as one training sample. It does not load a training folder, sample image patches,
+or hold back a separate image-validation set: this is intentional image-specific
+adaptation, so the model can overfit the source image.
 
-The model predicts the current transformed pixel from already decoded left, upper, and upper-left pixels. The arithmetic is integer-only during compression and decompression. This keeps the predictor deterministic across machines. Training can improve prediction, but only measured file sizes on a separate test set can establish whether it improves compression.
+### How four-neighbour prediction stays lossless
 
-## Training images and evaluation
+A normal left-to-right decoder cannot use down and right pixels because they
+have not been reconstructed yet. Ponyo v4 therefore uses a deterministic
+two-pass checkerboard scan:
 
-Recommended sources:
+1. Even-parity pixels are encoded first using four already-reconstructed
+   same-parity causal context positions.
+2. Odd-parity pixels are encoded second. Their actual up, down, left and right
+   neighbours are all even-parity pixels and are already decoded.
 
-1. **Open Images V7** — useful for category-balanced examples of vehicles, food, animals, products and many everyday objects. Its image metadata records the individual image license and author; verify attribution and licensing per file before use.
-   https://storage.googleapis.com/openimages/web/factsfigures_v7.html
-2. **DIV2K** — 800 high-resolution training images and a separate validation set. The dataset page says it is for academic research only and that copyright remains with the original image owners. Check those conditions before any commercial use. https://data.vision.ee.ethz.ch/cvl/DIV2K/
-3. **CLIC** — image-compression challenge data. The 2027 task page describes a validation set released under the Unsplash License; it is a useful extra challenge set but is not a balanced genre dataset. Read the task page and terms before reuse. https://clic2027.compression.cc/tasks/
-4. **COCO** — useful for varied everyday scenes, but the COCO terms say the consortium does not own the images; users must comply with the underlying Flickr terms. Review each image's license/attribution before reuse. https://cocodataset.org/dataset/termsofuse.htm
+The single 12-input neural predictor is trained on every pixel with the exact
+context that the decoder will have for that pixel. The model's quantized weights
+are embedded in the `.ponyo` file, so decompression does not need PyTorch or the
+separate training checkpoint. All inference uses deterministic integer
+arithmetic and is verified by the pixel SHA-256 digest.
+
+To train on the exact camera frame created by the local website, use that
+session's `camera_frame.png` file under `$HOME/.ponyo/web-results/<session-id>/`.
+After copying the model to `~/.ponyo/model.json`, the next comparison will
+load it automatically. The comparison still reports the same raw-pixel
+reference. The trained model is selected only when its complete encoded
+candidate is smaller than the regular predictive candidate; supplying
+`--model` explicitly forces use of that model for experiments.
+
+Training on one image is not automatically better compression. The model adds
+header bytes and may overfit; compare the final `.ponyo` file size and time
+against the untrained encoder on the same image.
+
+## Benchmark images (evaluation only)
+
+The image collections below are for held-out codec evaluation, **not model
+training**. Ponyo's trainer takes one image at a time; keep evaluation images
+separate so the reported benchmark is not just the model's own training image.
 
 ### Genre coverage benchmark
 
-Build a separate test folder with one subfolder per genre. Do not put these test images in the training folder.
+Build a separate test folder with one subfolder per genre. Use these only to measure how an image-adapted model performs on images other than the one it was trained on.
 
 ```text
 test_images/
