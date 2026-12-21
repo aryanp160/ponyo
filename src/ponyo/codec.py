@@ -275,32 +275,45 @@ def encode_image(
     predictive_size = PREFIX.size + len(_serialise_header(predictive_header)) + len(predictive_payload)
     candidates["predictive"] = (predictive_header, predictive_payload, predictive_size)
 
-    # Candidate B: image-trained predictor. Compare Rice and DEFLATE over identical residuals.
+    # Candidate B: image-trained predictor. Compare Rice and DEFLATE using
+    # complete container sizes, including the differing entropy/raw-length headers.
     if isinstance(model, FourNeighborPredictor):
         checkerboard_values = _encode_checkerboard(transformed, model)
         rice_payload = encode_rice(checkerboard_values, channels)
         varint_stream = b"".join(_varint(value) for value in checkerboard_values)
         fallback_payload, fallback_entropy = _encode_stream(varint_stream)
-        if len(rice_payload) < len(fallback_payload):
-            checkerboard_payload = rice_payload
-            checkerboard_entropy = RICE_ENTROPY
-            checkerboard_raw_bytes = len(checkerboard_values)
-        else:
-            checkerboard_payload = fallback_payload
-            checkerboard_entropy = fallback_entropy
-            checkerboard_raw_bytes = len(varint_stream)
-        checkerboard_header: dict[str, object] = {
+        predictor_name = (
+            "single-image-four-neighbour-mlp-v2" if model.batchable
+            else "single-image-four-neighbour-mlp-v1"
+        )
+        header_common: dict[str, object] = {
             "width": width, "height": height, "mode": mode, "channels": channels,
             "transform": transform, "coding_mode": "checkerboard-4n",
-            "predictor": "single-image-four-neighbour-mlp-v2" if model.batchable
-                         else "single-image-four-neighbour-mlp-v1",
-            "samples": height * width * channels, "raw_bytes": checkerboard_raw_bytes,
-            "pixel_sha256": digest, "entropy": checkerboard_entropy,
-            "learned_model": model.to_dict(),
+            "predictor": predictor_name, "samples": height * width * channels,
+            "pixel_sha256": digest, "learned_model": model.to_dict(),
         }
-        checkerboard_size = (
-            PREFIX.size + len(_serialise_header(checkerboard_header)) + len(checkerboard_payload)
+        rice_header = {
+            **header_common,
+            "raw_bytes": len(checkerboard_values),
+            "entropy": RICE_ENTROPY,
+        }
+        fallback_header = {
+            **header_common,
+            "raw_bytes": len(varint_stream),
+            "entropy": fallback_entropy,
+        }
+        rice_size = PREFIX.size + len(_serialise_header(rice_header)) + len(rice_payload)
+        fallback_size = (
+            PREFIX.size + len(_serialise_header(fallback_header)) + len(fallback_payload)
         )
+        if rice_size < fallback_size:
+            checkerboard_header, checkerboard_payload, checkerboard_size = (
+                rice_header, rice_payload, rice_size
+            )
+        else:
+            checkerboard_header, checkerboard_payload, checkerboard_size = (
+                fallback_header, fallback_payload, fallback_size
+            )
         candidates["checkerboard-4n"] = (
             checkerboard_header, checkerboard_payload, checkerboard_size
         )
