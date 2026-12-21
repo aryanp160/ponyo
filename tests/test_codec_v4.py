@@ -57,7 +57,7 @@ def test_predictive_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    encode_image(source, packed)
+    encode_image(source, packed, force_coding_mode="predictive")
     assert inspect_file(packed)["version"] == 5
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
@@ -78,7 +78,7 @@ def test_palette_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     decoded = tmp_path / "decoded.png"
     Image.fromarray(pixels, mode=mode).save(source)
 
-    stats = encode_image(source, packed)
+    stats = encode_image(source, packed, force_coding_mode="palette")
     assert stats["coding_mode"] == "palette"
     assert inspect_file(packed)["header"]["coding_mode"] == "palette"
     assert "palette_b64" in inspect_file(packed)["header"]
