@@ -178,7 +178,7 @@ def encode_image(
     best_payload = predictive_payload
     best_size = predictive_size
     coding_mode = "predictive"
-    if height * width <= PALETTE_MAX_PIXELS:
+    if model_path is None and height * width <= PALETTE_MAX_PIXELS:
         flat_pixels = pixels.reshape(-1, channels)
         palette, inverse = np.unique(flat_pixels, axis=0, return_inverse=True)
         if 1 <= len(palette) <= 256:
