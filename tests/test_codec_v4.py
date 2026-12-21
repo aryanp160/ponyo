@@ -91,7 +91,7 @@ def test_legacy_predictor_with_v4_container_roundtrips(tmp_path: Path) -> None:
     Image.fromarray(pixels).save(source)
     model_file.write_text(json.dumps(zero_predictor().to_dict()), encoding="utf-8")
 
-    encode_image(source, packed, model_path=model_file)
+    encode_image(source, packed, model_path=model_file, force_coding_mode="predictive")
     assert inspect_file(packed)["header"]["coding_mode"] == "predictive"
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
@@ -114,7 +114,9 @@ def test_single_image_four_neighbour_model_roundtrips(
     model = zero_four_neighbor_predictor(image_hash, pixels.shape[0] * pixels.shape[1])
     model_file.write_text(json.dumps(model.to_dict()), encoding="utf-8")
 
-    stats = encode_image(source, packed, model_path=model_file)
+    stats = encode_image(
+        source, packed, model_path=model_file, force_coding_mode="checkerboard-4n"
+    )
     header = inspect_file(packed)["header"]
     assert stats["coding_mode"] == "checkerboard-4n"
     assert header["coding_mode"] == "checkerboard-4n"

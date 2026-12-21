@@ -99,19 +99,21 @@ two-pass checkerboard scan:
    neighbours are all even-parity pixels and are already decoded.
 
 The single 12-input neural predictor is trained on every pixel with the exact
-context that the decoder will have for that pixel. The model's quantized weights
+context that the decoder will have for that pixel. New v2 single-image models
+use seed references from prior rows only, enabling vectorized row-wise integer
+inference. Earlier v1 single-image models retain their original context offsets
+and remain supported. The model's quantized weights
 are embedded in the `.ponyo` file, so decompression does not need PyTorch or the
 separate training checkpoint. All inference uses deterministic integer
 arithmetic and is verified by the pixel SHA-256 digest.
 
-To train on the exact camera frame created by the local website, use that
-session's `camera_frame.png` file under `$HOME/.ponyo/web-results/<session-id>/`.
-After copying the model to `~/.ponyo/model.json`, the next desktop or browser
-comparison loads and explicitly tests that model, even when its output is
-larger than the baseline. This makes the image-adaptive result visible rather
-than silently falling back to the older predictor. Direct encoder calls can
-still compare candidates and prefer the smaller complete bitstream. The
-comparison continues to use the same raw-pixel reference.
+The browser pipeline passes the freshly trained model directly into the
+comparison; no manual model copy is needed. Results include the automatically
+selected smallest Ponyo file, the forced untrained adaptive baseline, and
+the forced image-trained predictor. This keeps the effect of training visible
+even when the trained candidate loses. Normal `encode_image` calls choose
+the smallest complete candidate, including its header. `force_coding_mode`
+exists only for controlled diagnostics.
 
 Training on one image is not automatically better compression. The model adds
 header bytes and may overfit; compare the final `.ponyo` file size and time
@@ -203,27 +205,28 @@ ponyo benchmark ./images --output results.csv
 
 ## Hybrid codec v4
 
-Version 3 keeps the learned causal predictor and adds two alternative lossless
-coding paths. Ponyo evaluates the complete encoded candidates and stores the
-smaller one:
+Version 4 evaluates complete encoded candidates, including their container
+headers, and stores the smallest. Its image-trained checkerboard path compares
+adaptive Rice residual coding against the existing byte-stream DEFLATE/arithmetic
+candidate.
 
 - **Predictive path:** reversible YCoCg-R plus the existing optional trained
   9-32-3 integer MLP predictor. The residual stream is encoded with whichever
   is smaller: Ponyo's adaptive arithmetic coder or DEFLATE.
 - **Palette path:** for images up to one million pixels with at most 256
   distinct RGB/RGBA colours, pixels are represented as 8-bit palette indexes.
-  This candidate is selected only when its complete file (including metadata)
-  is smaller than the predictive candidate.
+  This candidate is evaluated even when an image-trained model is supplied.
 - **DEFLATE:** uses LZ77-style backward references and Huffman coding through
   Python's native zlib implementation. This borrows general techniques also
   found in lossless image codecs; it is not an implementation of WebP's VP8L
   bitstream or colour-cache format.
 
-The trained predictor still runs in the predictive candidate and its fixed-point
-weights are embedded when that candidate wins. Palette mode is deliberately
-non-ML because exact palette indexes are more efficient for low-colour images.
-All modes are lossless and verified by the stored SHA-256 pixel digest. Ponyo
-continues to read version 1 and 2 files; new files use version 3.
+The image-trained candidate embeds its fixed-point model. Palette mode is
+deliberately non-ML because exact palette indexes are more efficient for
+low-colour images. All modes are lossless and verified by the stored SHA-256
+pixel digest. Ponyo continues to read legacy versions 1–3 and the earlier v4
+single-image model format; new containers remain v4 with the new model-format
+identifier and Rice stream marker.
 
 The benchmark reference remains the same: width × height × channels bytes for
 the original decoded RGB/RGBA pixel buffer. Do not change the baseline to an

@@ -82,7 +82,7 @@ def test_learned_model_is_embedded_and_roundtrips(tmp_path: Path):
     Image.fromarray(arr, mode="RGBA").save(source)
     model_file.write_text(json.dumps(zero_predictor().to_dict()), encoding="utf-8")
 
-    encode_image(source, packed, model_path=model_file)
+    encode_image(source, packed, model_path=model_file, force_coding_mode="predictive")
     header = inspect_file(packed)["header"]
     assert header["learned_model"]["format"] == "ponyo-causal-mlp-q8.8-v2"
     decode_image(packed, decoded)
