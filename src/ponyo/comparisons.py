@@ -90,6 +90,8 @@ def compress_and_compare(
     source: str | Path,
     output_dir: str | Path | None = None,
     progress: ProgressCallback | None = None,
+    *,
+    model_path: str | Path | None = None,
 ) -> list[CompressionResult]:
     """Encode one decoded pixel buffer with every codec and compare to its raw size.
 
@@ -159,9 +161,11 @@ def compress_and_compare(
         try:
             detail = ""
             if method == "Ponyo":
-                installed_model = Path.home() / ".ponyo" / "model.json"
-                model_path = installed_model if installed_model.is_file() else None
-                stats = encode_image(canonical_source, target, model_path=model_path)
+                selected_model = model_path
+                if selected_model is None:
+                    installed_model = Path.home() / ".ponyo" / "model.json"
+                    selected_model = installed_model if installed_model.is_file() else None
+                stats = encode_image(canonical_source, target, model_path=selected_model)
                 coding_mode = stats.get("coding_mode", "predictive")
                 entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
                 if coding_mode == "palette":
