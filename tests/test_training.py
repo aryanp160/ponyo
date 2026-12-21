@@ -1,7 +1,5 @@
 import numpy as np
 
-from ponyo.learned import FOUR_NEIGHBOR_MODEL_VERSION
-
 from ponyo.checkerboard import context_offsets
 from ponyo.learned import FOUR_NEIGHBOR_MODEL_VERSION
 from ponyo.training import _make_training_batch
@@ -44,7 +42,7 @@ def test_v2_seed_contexts_are_from_previous_rows_only() -> None:
 
 
 def test_training_exports_decoder_ready_q8_8_model_when_torch_is_installed(
-    tmp_path, monkeypatch
+    tmp_path
 ) -> None:
     import json
 
