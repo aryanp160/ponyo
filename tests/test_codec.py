@@ -1,5 +1,5 @@
-from pathlib import Path
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -7,6 +7,7 @@ from PIL import Image
 
 from ponyo.codec import decode_image, encode_image, inspect_file
 from ponyo.entropy import decode_bytes, encode_bytes
+from ponyo.errors import FormatError
 from ponyo.learned import LearnedPredictor
 from ponyo.predict import signed_to_unsigned, unsigned_to_signed
 from ponyo.transforms import ycocg_r_forward, ycocg_r_inverse
@@ -74,7 +75,7 @@ def test_corrupt_magic(tmp_path: Path):
     data = bytearray(packed.read_bytes())
     data[0] = 0
     packed.write_bytes(data)
-    with pytest.raises(Exception):
+    with pytest.raises(FormatError):
         inspect_file(packed)
 
 
