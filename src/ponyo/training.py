@@ -125,7 +125,7 @@ def train_single_image_model(
     except ImportError as exc:
         raise RuntimeError(
             "Image-adaptive training requires PyTorch. Install it with "
-            "python -m pip install -e ".[web,ml]" and restart Ponyo."
+            'python -m pip install -e ".[web,ml]" and restart Ponyo.'
         ) from exc
 
     source = Path(image_path).expanduser().resolve()
