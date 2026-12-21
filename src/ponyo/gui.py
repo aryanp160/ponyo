@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(
-            ["Method", "Type", "Output size", "Saved vs original", "Encode time", "Result"]
+            ["Method", "Type", "Output size", "Saved vs raw pixels", "Encode time", "Result"]
         )
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -190,8 +190,8 @@ class MainWindow(QMainWindow):
         outer.addWidget(self.table, 1)
 
         note = QLabel(
-            "Positive % means a smaller file. Negative % means the result is larger. "
-            "Lossy methods trade image fidelity for size; lossless methods preserve pixels."
+            "Positive % means a smaller file than the uncompressed pixel buffer. Negative % means it is larger. "
+            "Lossy methods trade image fidelity for size; lossless methods preserve pixels. Every codec receives identical decoded RGB/RGBA pixels."
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
