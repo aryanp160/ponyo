@@ -169,26 +169,19 @@ def compress_and_compare(
         ),
     )]
 
-    tasks: list[tuple[str, str, str, str | None]] = [
-        ("Ponyo", "Lossless", ".ponyo", None),
+    tasks: list[tuple[str, str, str]] = [
+        ("Ponyo", "Lossless", ".ponyo"),
+        ("PNG optimized", "Lossless", ".png"),
+        ("WebP lossless", "Lossless", ".webp"),
+        ("JPEG XL lossless", "Lossless", ".jxl"),
+        ("TIFF LZW", "Lossless", ".tiff"),
+        ("WebP quality 85", "Lossy", ".webp"),
+        ("JPEG XL distance 1.0", "Lossy", ".jxl"),
+        ("JPEG quality 85", "Lossy", ".jpg"),
     ]
-    if image_adaptive:
-        tasks.extend([
-            ("Ponyo adaptive baseline", "Lossless", ".ponyo", "predictive"),
-            ("Ponyo image-trained", "Lossless", ".ponyo", "checkerboard-4n"),
-        ])
-    tasks.extend([
-        ("PNG optimized", "Lossless", ".png", None),
-        ("WebP lossless", "Lossless", ".webp", None),
-        ("JPEG XL lossless", "Lossless", ".jxl", None),
-        ("TIFF LZW", "Lossless", ".tiff", None),
-        ("WebP quality 85", "Lossy", ".webp", None),
-        ("JPEG XL distance 1.0", "Lossy", ".jxl", None),
-        ("JPEG quality 85", "Lossy", ".jpg", None),
-    ])
     cjxl = shutil.which("cjxl")
 
-    for method, kind, extension, force_mode in tasks:
+    for method, kind, extension in tasks:
         if progress:
             progress(f"Running {method}…")
         safe_name = method.lower().replace(" ", "_").replace(".", "_")
@@ -198,22 +191,25 @@ def compress_and_compare(
         started = time.perf_counter()
         try:
             detail = ""
-            if method.startswith("Ponyo"):
+            diagnostic_paths: dict[str, Path] = {}
+            if method == "Ponyo":
+                if image_adaptive:
+                    diagnostic_paths = {
+                        "predictive": destination_dir / f"{src.stem}_ponyo_adaptive_baseline.ponyo",
+                        "checkerboard-4n": destination_dir / f"{src.stem}_ponyo_image_trained.ponyo",
+                    }
                 stats = encode_image(
-                    canonical_source, target, model_path=selected_model,
-                    force_coding_mode=force_mode,
+                    canonical_source,
+                    target,
+                    model_path=selected_model,
+                    candidate_paths=diagnostic_paths or None,
                 )
                 coding_mode = str(stats.get("coding_mode", "predictive"))
                 entropy = stats.get("entropy", "adaptive-arithmetic-32-v1")
-                if method == "Ponyo":
-                    detail = (
-                        f"Automatic smallest-candidate selection: {coding_mode}; "
-                        f"{entropy}; candidates={stats.get('candidate_sizes', {})}"
-                    )
-                elif method == "Ponyo image-trained":
-                    detail = "Forced image-trained predictor diagnostic; not the auto-selected output."
-                else:
-                    detail = "Forced untrained adaptive predictor diagnostic."
+                detail = (
+                    f"Automatic smallest-candidate selection: {coding_mode}; "
+                    f"{entropy}; candidates={stats.get('candidate_sizes', {})}"
+                )
             elif method == "PNG optimized":
                 image.save(target, format="PNG", optimize=True, compress_level=9)
                 detail = "Pixel-exact"
@@ -252,6 +248,37 @@ def compress_and_compare(
                 elapsed_seconds=encode_elapsed, decode_seconds=decode_elapsed,
                 detail=detail,
             )
+            if method == "Ponyo" and image_adaptive:
+                diagnostics = (
+                    (
+                        "Ponyo adaptive baseline",
+                        "predictive",
+                        "Untrained adaptive predictor, written during the shared Ponyo candidate pass.",
+                    ),
+                    (
+                        "Ponyo image-trained",
+                        "checkerboard-4n",
+                        "Forced image-trained predictor, written during the shared Ponyo candidate pass.",
+                    ),
+                )
+                for diagnostic_name, candidate_mode, diagnostic_detail in diagnostics:
+                    diagnostic_file = Path(stats["candidate_paths"][candidate_mode])
+                    diagnostic_decode = _measure_decode(
+                        diagnostic_name, diagnostic_file, destination_dir
+                    )
+                    _save_result(
+                        rows,
+                        diagnostic_name,
+                        "Lossless",
+                        diagnostic_file,
+                        raw_pixel_bytes,
+                        elapsed_seconds=encode_elapsed,
+                        decode_seconds=diagnostic_decode,
+                        detail=(
+                            diagnostic_detail
+                            + " Encode time is shared candidate-set processing time."
+                        ),
+                    )
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
             encode_elapsed = time.perf_counter() - started
             rows.append(CompressionResult(
