@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
+  <title>Ponyo · Camera Codec Lab</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b1020;
+      --panel: #121a2d;
+      --panel-2: #17223a;
+      --line: #293752;
+      --muted: #93a2bb;
+      --text: #f4f7fc;
+      --accent: #8cafff;
+      --good: #73d5ae;
+      --bad: #f3bb79;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(ellipse at 15% -10%, #1b3154 0, transparent 38%), var(--bg);
+      color: var(--text);
+      font: 15px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    button, input { font: inherit; }
+    .shell { width: min(1180px, calc(100% - 36px)); margin: 0 auto; padding: 34px 0 70px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 18px; margin-bottom: 30px; }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .mark {
+      display: grid; place-items: center; width: 44px; height: 44px; border-radius: 14px;
+      color: #0b1020; background: linear-gradient(145deg, #b9d0ff, #779cf0);
+      font-weight: 900; font-size: 23px; box-shadow: 0 8px 30px #6289df33;
+    }
+    h1 { margin: 0; font-size: 25px; letter-spacing: -.8px; line-height: 1.15; }
+    .subhead { color: var(--muted); margin-top: 4px; font-size: 13px; }
+    .local-tag { color: #a9d9c9; border: 1px solid #315c51; background: #17352e88; padding: 7px 11px; border-radius: 999px; font-size: 12px; white-space: nowrap; }
+    .intro { margin-bottom: 22px; }
+    .eyebrow { color: var(--accent); font-size: 11px; text-transform: uppercase; letter-spacing: 1.7px; font-weight: 750; }
+    h2 { font-size: clamp(26px, 4vw, 36px); letter-spacing: -1.2px; line-height: 1.12; margin: 8px 0; }
+    .intro p { max-width: 740px; color: var(--muted); margin: 0; }
+    .layout { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr); gap: 18px; align-items: start; }
+    .panel { background: linear-gradient(160deg, #17223aee, #11192aee); border: 1px solid var(--line); border-radius: 20px; padding: 20px; box-shadow: 0 18px 55px #0003; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .panel-head h3 { margin: 0; font-size: 16px; letter-spacing: -.2px; }
+    .step { color: #9db9f5; background: #25395d; border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 700; }
+    .camera {
+      position: relative; overflow: hidden; display: grid; place-items: center; min-height: 250px;
+      background: #080d18; border: 1px solid #2b3954; border-radius: 14px; aspect-ratio: 16 / 10;
+    }
+    video { display: none; width: 100%; height: 100%; object-fit: cover; position: absolute; inset: 0; }
+    .camera.active video { display: block; }
+    .camera-empty { padding: 26px; text-align: center; color: var(--muted); max-width: 300px; }
+    .camera-empty .lens { display: block; font-size: 34px; margin-bottom: 10px; }
+    .camera.active .camera-empty { display: none; }
+    .camera-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 14px; }
+    .button {
+      cursor: pointer; border: 1px solid #405578; border-radius: 11px; padding: 10px 14px;
+      color: #eaf0ff; background: #223452; font-weight: 650; transition: .18s ease;
+    }
+    .button:hover:not(:disabled) { transform: translateY(-1px); background: #2b4268; }
+    .button.primary { background: linear-gradient(135deg, #9dbaff, #779bf0); color: #0a1428; border-color: transparent; }
+    .button.primary:hover:not(:disabled) { background: linear-gradient(135deg, #b5cbff, #8eafff); }
+    .button:disabled { opacity: .42; cursor: not-allowed; }
+    .upload { position: relative; display: inline-flex; align-items: center; cursor: pointer; }
+    .upload input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+    .hint { color: var(--muted); font-size: 12px; margin: 13px 0 0; }
+    .preview-wrap { display: none; margin-top: 17px; padding-top: 16px; border-top: 1px solid var(--line); }
+    .preview-wrap.show { display: block; }
+    .preview-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+    .preview-img { display: block; max-width: 100%; max-height: 230px; margin: auto; border-radius: 10px; object-fit: contain; background: #070b13; }
+    .status { display: flex; align-items: center; gap: 9px; margin-top: 16px; color: var(--muted); font-size: 12px; min-height: 23px; }
+    .dot { height: 7px; width: 7px; flex: 0 0 7px; border-radius: 50%; background: #70829e; }
+    .dot.live { background: var(--good); box-shadow: 0 0 0 4px #73d5ae1c; }
+    .dot.busy { background: var(--accent); animation: pulse 1s infinite alternate; }
+    @keyframes pulse { to { opacity: .28; } }
+    .results-panel { min-height: 430px; }
+    .empty-state { display: grid; place-items: center; min-height: 340px; text-align: center; color: var(--muted); padding: 24px; }
+    .empty-state .symbol { font-size: 34px; margin-bottom: 8px; }
+    .empty-state strong { display: block; color: #dce5f5; font-size: 14px; margin-bottom: 5px; }
+    .loading { display: none; padding: 42px 20px; text-align: center; color: var(--muted); }
+    .loading.show { display: block; }
+    .spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid #30405e; border-top-color: var(--accent); margin: 0 auto 14px; animation: spin .85s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    #results { display: none; }
+    #results.show { display: block; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; margin: 4px 0 18px; }
+    .stat { min-width: 0; background: #0d1525; border: 1px solid #263650; padding: 12px; border-radius: 12px; }
+    .stat span { display: block; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .9px; margin-bottom: 4px; }
+    .stat strong { display: block; overflow-wrap: anywhere; font-size: 17px; letter-spacing: -.4px; }
+    .stat small { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+    .table-wrap { overflow-x: auto; border: 1px solid #2b3954; border-radius: 13px; }
+    table { width: 100%; min-width: 570px; border-collapse: collapse; text-align: left; font-size: 12px; }
+    th { padding: 11px 10px; background: #202d45; color: #aebbd2; text-transform: uppercase; font-size: 9px; letter-spacing: .8px; font-weight: 750; }
+    td { padding: 12px 10px; border-top: 1px solid #26344d; vertical-align: middle; }
+    tr:first-child td { border-top: 0; }
+    tr.reference { background: #1a2a40; }
+    tr.winner { background: #14352f88; }
+    .method { font-weight: 700; color: #edf2fc; }
+    .kind { display: inline-block; color: #b8c9e8; background: #253752; border-radius: 6px; padding: 3px 6px; font-size: 9px; font-weight: 750; text-transform: uppercase; }
+    .kind.lossy { color: #f4c68f; background: #4a3525; }
+    .size { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 700; }
+    .delta { white-space: nowrap; color: var(--good); font-variant-numeric: tabular-nums; }
+    .delta.larger { color: var(--bad); }
+    .muted { color: var(--muted); }
+    .download { color: #a9c3ff; text-decoration: none; white-space: nowrap; }
+    .download:hover { text-decoration: underline; }
+    .smallest { color: var(--good); display: block; font-size: 9px; margin-top: 3px; }
+    .unavailable { color: #f0c48c; }
+    .footnote { color: var(--muted); font-size: 11px; margin: 14px 1px 0; }
+    .method-note { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 14px; color: var(--muted); font-size: 11px; }
+    .method-note strong { color: #dce6f8; }
+    @media (max-width: 850px) { .layout { grid-template-columns: 1fr; } .results-panel { min-height: 280px; } .empty-state { min-height: 190px; } }
+    @media (max-width: 540px) {
+      .shell { width: min(100% - 22px, 1180px); padding-top: 20px; }
+      header { margin-bottom: 23px; }
+      .local-tag { font-size: 10px; padding: 6px 8px; }
+      h1 { font-size: 21px; }
+      .panel { padding: 15px; border-radius: 16px; }
+      .camera { min-height: 205px; }
+      .stats { gap: 6px; }
+      .stat { padding: 9px; }
+      .stat strong { font-size: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="mark">P</div>
+        <div><h1>ponyo<span style="color:#8cafff">.</span></h1><div class="subhead">Camera codec lab</div></div>
+      </div>
+      <div class="local-tag">● Runs locally · no cloud upload</div>
+    </header>
+
+    <section class="intro">
+      <div class="eyebrow">Live image compression experiment</div>
+      <h2>One frame. Every codec.<br>Measured fairly.</h2>
+      <p>Capture a photo or choose an image. Ponyo and established codecs will encode the exact same decoded pixels, then appear side by side with file sizes and timings.</p>
+    </section>
+
+    <main class="layout">
+      <section class="panel">
+        <div class="panel-head"><h3>Capture a frame</h3><span class="step">01 / INPUT</span></div>
+        <div class="camera" id="cameraBox">
+          <video id="video" autoplay muted playsinline></video>
+          <div class="camera-empty"><span class="lens">◎</span><strong>Camera preview appears here</strong><br>Allow camera access, then capture a frame to benchmark it.</div>
+        </div>
+        <div class="camera-actions">
+          <button class="button primary" id="startCamera">Enable camera</button>
+          <button class="button" id="switchCamera" disabled>Switch camera</button>
+          <button class="button primary" id="captureButton" disabled>Capture & compare</button>
+          <button class="button" id="stopCamera" disabled>Stop</button>
+          <label class="upload"><span class="button">Choose image</span><input type="file" id="imagePicker" accept="image/*"></label>
+        </div>
+        <p class="hint">Camera capture uses a PNG export of the browser's camera frame—not a JPEG re-save. Image uploads are decoded to pixels before comparison.</p>
+        <div class="preview-wrap" id="previewWrap">
+          <div class="preview-label" id="previewLabel">Captured source frame</div>
+          <img class="preview-img" id="preview" alt="Captured frame preview">
+        </div>
+        <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">Camera is off. Nothing is captured until you press the button.</span></div>
+      </section>
+
+      <section class="panel results-panel">
+        <div class="panel-head"><h3>Codec comparison</h3><span class="step">02 / RESULTS</span></div>
+        <div class="empty-state" id="emptyState">
+          <div><div class="symbol">▤</div><strong>Your comparison table will appear here</strong>Capture a frame or choose a photo to start.</div>
+        </div>
+        <div class="loading" id="loading">
+          <div class="spinner"></div>
+          <strong style="color:#e5ecf9">Encoding the same pixel data…</strong>
+          <p style="font-size:12px">Ponyo's research encoder may take longer than native codecs. Keep this page open.</p>
+          <p style="font-size:11px">Lossless and lossy results are reported separately.</p>
+        </div>
+        <div id="results">
+          <div class="stats">
+            <div class="stat"><span>Frame size</span><strong id="frameDimensions">—</strong><small id="frameChannels">RGB pixels</small></div>
+            <div class="stat"><span>Raw pixel reference</span><strong id="rawSize">—</strong><small>Width × height × channels</small></div>
+            <div class="stat"><span>Smallest lossless</span><strong id="winner">—</strong><small id="winnerSize">Awaiting results</small></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Codec</th><th>Type</th><th>Output size</th><th>Vs raw pixels</th><th>Time</th><th>File</th></tr></thead>
+              <tbody id="resultRows"></tbody>
+            </table>
+          </div>
+          <p class="footnote">Positive means smaller than the uncompressed pixel buffer. Negative means the compressed file is larger than that buffer. A lossy file is not pixel-identical.</p>
+          <div class="method-note"><strong>Fair-input rule:</strong> every encoder starts from one normalized RGB/RGBA PNG. JPEG is an output option only; an uploaded JPEG is decoded first and is never used as the size baseline.</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const video = document.getElementById("video");
+    const cameraBox = document.getElementById("cameraBox");
+    const startButton = document.getElementById("startCamera");
+    const switchButton = document.getElementById("switchCamera");
+    const captureButton = document.getElementById("captureButton");
+    const stopButton = document.getElementById("stopCamera");
+    const imagePicker = document.getElementById("imagePicker");
+    const statusText = document.getElementById("statusText");
+    const statusDot = document.getElementById("statusDot");
+    const previewWrap = document.getElementById("previewWrap");
+    const preview = document.getElementById("preview");
+    const emptyState = document.getElementById("emptyState");
+    const loading = document.getElementById("loading");
+    const results = document.getElementById("results");
+    let stream = null;
+    let facingMode = "environment";
+    let previewUrl = null;
+
+    function setStatus(message, mode = "") {
+      statusText.textContent = message;
+      statusDot.className = "dot" + (mode ? " " + mode : "");
+    }
+    function stopStream() {
+      if (stream) stream.getTracks().forEach(track => track.stop());
+      stream = null;
+      video.srcObject = null;
+      cameraBox.classList.remove("active");
+      captureButton.disabled = true;
+      stopButton.disabled = true;
+      switchButton.disabled = true;
+    }
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStatus("Camera access needs HTTPS or http://localhost. Open this page securely and try again.");
+        return;
+      }
+      stopStream();
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { ideal: facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          }
+        });
+        video.srcObject = stream;
+        await video.play();
+        cameraBox.classList.add("active");
+        captureButton.disabled = false;
+        stopButton.disabled = false;
+        switchButton.disabled = false;
+        setStatus("Camera ready · " + video.videoWidth + " × " + video.videoHeight, "live");
+      } catch (error) {
+        stopStream();
+        setStatus(error.name === "NotAllowedError"
+          ? "Camera permission was blocked. Allow access in your browser's site settings."
+          : "Could not start the camera: " + error.message);
+      }
+    }
+    function canvasBlob(canvas) {
+      return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not export PNG frame.")), "image/png");
+      });
+    }
+    async function captureFrame() {
+      if (!video.videoWidth || !video.videoHeight) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d", { alpha: false }).drawImage(video, 0, 0, canvas.width, canvas.height);
+      try {
+        const blob = await canvasBlob(canvas);
+        showPreview(blob, "Camera frame · lossless PNG export");
+        await compareBlob(blob);
+      } catch (error) {
+        setStatus(error.message);
+      }
+    }
+    async function uploadImage(file) {
+      if (!file) return;
+      try {
+        const bitmap = await createImageBitmap(file);
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext("2d").drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const blob = await canvasBlob(canvas);
+        showPreview(blob, "Image decoded to pixels · normalized PNG");
+        await compareBlob(blob);
+      } catch (error) {
+        setStatus("Could not read this image: " + error.message);
+      } finally {
+        imagePicker.value = "";
+      }
+    }
+    function showPreview(blob, label) {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = URL.createObjectURL(blob);
+      preview.src = previewUrl;
+      document.getElementById("previewLabel").textContent = label;
+      previewWrap.classList.add("show");
+    }
+    function formatBytes(bytes) {
+      if (bytes < 1024) return bytes.toLocaleString() + " B";
+      const units = ["KB", "MB", "GB"];
+      let value = bytes / 1024;
+      let unit = units[0];
+      for (let index = 1; value >= 1024 && index < units.length; index++) {
+        value /= 1024;
+        unit = units[index];
+      }
+      return value.toFixed(2) + " " + unit;
+    }
+    function escapeText(value) {
+      return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      })[char]);
+    }
+    function renderResults(data) {
+      document.getElementById("frameDimensions").textContent = data.width + " × " + data.height;
+      document.getElementById("frameChannels").textContent = data.channels === 4 ? "RGBA · 4 channels" : "RGB · 3 channels";
+      document.getElementById("rawSize").textContent = formatBytes(data.raw_pixel_bytes);
+      const availableLossless = data.results.filter(row => row.kind === "Lossless" && row.status === "ok");
+      const winner = availableLossless.reduce((best, row) => !best || row.output_bytes < best.output_bytes ? row : best, null);
+      document.getElementById("winner").textContent = winner ? winner.method : "Unavailable";
+      document.getElementById("winnerSize").textContent = winner ? formatBytes(winner.output_bytes) : "No lossless codec finished";
+
+      const groups = [
+        { name: "Reference", rows: data.results.filter(row => row.kind === "Reference") },
+        { name: "Lossless", rows: data.results.filter(row => row.kind === "Lossless") },
+        { name: "Lossy", rows: data.results.filter(row => row.kind === "Lossy") }
+      ];
+      const tbody = document.getElementById("resultRows");
+      tbody.innerHTML = "";
+      for (const group of groups) {
+        if (!group.rows.length) continue;
+        const heading = document.createElement("tr");
+        heading.innerHTML = '<td colspan="6" style="padding:9px 10px;background:#111a2b;color:#8fa5ca;font-size:9px;font-weight:800;letter-spacing:1px;text-transform:uppercase">' + group.name + '</td>';
+        tbody.appendChild(heading);
+        for (const row of group.rows) {
+          const isWinner = winner && row.method === winner.method && row.kind === "Lossless";
+          const tr = document.createElement("tr");
+          if (row.kind === "Reference") tr.className = "reference";
+          if (isWinner) tr.className = "winner";
+          const kindClass = row.kind === "Lossy" ? "kind lossy" : "kind";
+          const statusCell = row.status === "ok"
+            ? (row.download_url ? '<a class="download" href="' + escapeText(row.download_url) + '" target="_blank" rel="noopener">Open ↗</a>' : '<span class="muted">Saved</span>')
+            : '<span class="unavailable" title="' + escapeText(row.detail) + '">Unavailable</span>';
+          const delta = row.kind === "Reference" ? "baseline" :
+            (row.reduction_percent >= 0 ? row.reduction_percent.toFixed(1) + "% smaller" : Math.abs(row.reduction_percent).toFixed(1) + "% larger");
+          const deltaClass = row.reduction_percent < 0 ? "delta larger" : "delta";
+          tr.innerHTML =
+            '<td><span class="method">' + escapeText(row.method) + '</span>' +
+              (isWinner ? '<span class="smallest">SMALLEST LOSSLESS</span>' : '') +
+              (row.status !== "ok" && row.detail ? '<div class="muted" style="font-size:10px;margin-top:3px">' + escapeText(row.detail) + '</div>' : '') +
+            '</td>' +
+            '<td><span class="' + kindClass + '">' + escapeText(row.kind) + '</span></td>' +
+            '<td class="size">' + (row.status === "ok" ? formatBytes(row.output_bytes) : "—") + '</td>' +
+            '<td class="' + deltaClass + '">' + escapeText(delta) + '</td>' +
+            '<td class="muted">' + (row.status === "ok" ? row.elapsed_seconds.toFixed(2) + " s" : "—") + '</td>' +
+            '<td>' + statusCell + '</td>';
+          tbody.appendChild(tr);
+        }
+      }
+      emptyState.style.display = "none";
+      loading.classList.remove("show");
+      results.classList.add("show");
+    }
+    async function compareBlob(blob) {
+      captureButton.disabled = true;
+      startButton.disabled = true;
+      switchButton.disabled = true;
+      loading.classList.add("show");
+      emptyState.style.display = "none";
+      results.classList.remove("show");
+      setStatus("Comparing identical decoded pixels across the available codecs…", "busy");
+      const form = new FormData();
+      form.append("file", blob, "camera-frame.png");
+      try {
+        const response = await fetch("/api/compare", { method: "POST", body: form });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Comparison failed.");
+        renderResults(data);
+        setStatus("Comparison complete · results and encoded files are saved locally.", "live");
+      } catch (error) {
+        loading.classList.remove("show");
+        emptyState.style.display = "grid";
+        setStatus(error.message);
+      } finally {
+        captureButton.disabled = !stream;
+        startButton.disabled = false;
+        switchButton.disabled = !stream;
+      }
+    }
+    startButton.addEventListener("click", startCamera);
+    switchButton.addEventListener("click", async () => {
+      facingMode = facingMode === "environment" ? "user" : "environment";
+      await startCamera();
+    });
+    captureButton.addEventListener("click", captureFrame);
+    stopButton.addEventListener("click", () => {
+      stopStream();
+      setStatus("Camera stopped. Your last results remain visible.");
+    });
+    imagePicker.addEventListener("change", event => uploadImage(event.target.files[0]));
+    window.addEventListener("beforeunload", stopStream);
+  </script>
+</body>
+</html>
