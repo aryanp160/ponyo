@@ -342,9 +342,11 @@
           if (row.kind === "Reference") tr.className = "reference";
           if (isWinner) tr.className = "winner";
           const kindClass = row.kind === "Lossy" ? "kind lossy" : "kind";
-          const statusCell = row.status === "ok"
-            ? (row.download_url ? '<a class="download" href="' + escapeText(row.download_url) + '" target="_blank" rel="noopener">Open ↗</a>' : '<span class="muted">Saved</span>')
-            : '<span class="unavailable" title="' + escapeText(row.detail) + '">Unavailable</span>';
+          const statusCell = row.kind === "Reference"
+            ? '<span class="muted">Pixel buffer</span>'
+            : (row.status === "ok"
+              ? (row.download_url ? '<a class="download" href="' + escapeText(row.download_url) + '" target="_blank" rel="noopener">Open ↗</a>' : '<span class="muted">Saved</span>')
+              : '<span class="unavailable" title="' + escapeText(row.detail) + '">Unavailable</span>');
           const delta = row.kind === "Reference" ? "baseline" :
             (row.reduction_percent >= 0 ? row.reduction_percent.toFixed(1) + "% smaller" : Math.abs(row.reduction_percent).toFixed(1) + "% larger");
           const deltaClass = row.reduction_percent < 0 ? "delta larger" : "delta";
