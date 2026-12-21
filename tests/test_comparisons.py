@@ -47,7 +47,6 @@ def test_jpeg_input_is_decoded_before_size_comparison(tmp_path: Path):
     results = compress_and_compare(source, output_dir)
     baseline = next(row for row in results if row.method == "Raw pixels")
     assert baseline.output_bytes == 9 * 11 * 3
-    assert baseline.output_bytes != source.stat().st_size or baseline.output_bytes == 297
     ponyo_file = next(row for row in results if row.method == "Ponyo")
     restored = tmp_path / "jpeg_restored.png"
     decode_image(ponyo_file.output_path, restored)
