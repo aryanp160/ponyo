@@ -58,7 +58,7 @@ class LearnedPredictor:
         return cls.from_dict(data)
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "LearnedPredictor":
+    def from_dict(cls, data: dict[str, Any]) -> LearnedPredictor:
         if not isinstance(data, dict) or data.get("format") != MODEL_VERSION:
             raise ValueError("unsupported Ponyo model format")
         return cls(

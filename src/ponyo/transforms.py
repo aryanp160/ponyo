@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
+
 def ycocg_r_forward(rgb: NDArray[np.int32]) -> NDArray[np.int32]:
     r, g, b = (rgb[..., i].astype(np.int32) for i in range(3))
     co = r - b
