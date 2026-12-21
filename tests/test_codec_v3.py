@@ -42,7 +42,7 @@ def test_predictive_roundtrip(tmp_path: Path, mode: str, channels: int) -> None:
     Image.fromarray(pixels, mode=mode).save(source)
 
     encode_image(source, packed)
-    assert inspect_file(packed)["version"] == 4
+    assert inspect_file(packed)["version"] == 5
     decode_image(packed, decoded)
     with Image.open(decoded) as image:
         assert np.array_equal(np.asarray(image), pixels)
