@@ -63,7 +63,7 @@ class DropArea(QFrame):
         else:
             event.ignore()
 
-    def dropEvent(self, event) -> None
+    def dropEvent(self, event) -> None:
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 self.file_dropped.emit(url.toLocalFile())
