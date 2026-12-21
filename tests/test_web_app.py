@@ -5,7 +5,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import ponyo.web_app as web_app
+from ponyo import web_app
 from ponyo.comparisons import CompressionResult
 
 
